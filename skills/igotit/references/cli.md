@@ -8,9 +8,9 @@ Use `igi --help`, `igi <command> --help`, or `igi --version` for exact syntax.
 
 ## Global options
 
-- `--path PATH` — project root or `.igi` directory.
-
-Path precedence: `--path` → nearest ancestor `.igi` from cwd → cwd.
+| Option | Purpose |
+| --- | --- |
+| `--path PATH` | Project root or `.igi` directory. Defaults to the current folder or a parent folder containing `.igi`. |
 
 ## Commands
 
