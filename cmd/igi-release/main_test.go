@@ -9,8 +9,21 @@ import (
 	"testing"
 )
 
+func TestReleaseTagValidation(t *testing.T) {
+	for _, tag := range []string{"v1.0.0", "v2.3.4-rc.1", "release-2026+build"} {
+		if err := validTag(tag); err != nil {
+			t.Fatal(tag, err)
+		}
+	}
+	for _, tag := range []string{"", "../escape", "v1 bad", "-flags", "v1'bad", "v1\nbad"} {
+		if err := validTag(tag); err == nil {
+			t.Fatal("unsafe release tag accepted", tag)
+		}
+	}
+}
+
 func TestReleaseArchives(t *testing.T) {
-	files := map[string][]byte{"igi": []byte("binary"), "install.sh": []byte("script"), "skills/igi/SKILL.md": []byte("skill")}
+	files := map[string][]byte{"igi": []byte("binary"), "install.sh": []byte("script"), "skills/igotit/SKILL.md": []byte("skill")}
 	for _, format := range []string{"zip", "tar"} {
 		t.Run(format, func(t *testing.T) {
 			seen := map[string]bool{}

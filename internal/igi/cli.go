@@ -5,13 +5,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"igotit/internal/buildinfo"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 )
-
-const Version = "1.0.0"
 
 const help = `igi — local file, contract, knowledge and task graph
 
@@ -33,7 +32,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 	runtimeError := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
 	inputError := func(err error) int { fmt.Fprintln(stderr, err); return 2 }
 	if len(args) == 1 && (args[0] == "--version" || args[0] == "version") {
-		fmt.Fprintln(out, "igi v"+Version)
+		fmt.Fprintln(out, "igi "+buildinfo.Tag)
 		return 0
 	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {

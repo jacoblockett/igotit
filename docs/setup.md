@@ -4,6 +4,7 @@ Use the installer from an extracted release package. `install.sh` and `install.p
 launch the separate `igi-setup` program bundled alongside the engine. That program
 is used only for setup; it is not installed as part of the runtime engine.
 The graph executable never installs skills or changes agent instructions.
+The skill is named **igotit**. It uses the **igi** command to manage project memory.
 
 ## Options
 
@@ -40,14 +41,14 @@ or managed block was edited; reconcile that change before replacing/removing it.
 
 | Agent | User skill directory | Project skill directory |
 | --- | --- | --- |
-| Codex | `~/.agents/skills/igi` | `.agents/skills/igi` |
-| Claude Code | `~/.claude/skills/igi` | `.claude/skills/igi` |
-| Cursor | `~/.cursor/skills/igi` | `.cursor/skills/igi` |
-| OpenCode | `~/.config/opencode/skills/igi` | `.opencode/skills/igi` |
-| Gemini CLI | `~/.gemini/skills/igi` | `.gemini/skills/igi` |
-| Antigravity | `~/.gemini/config/skills/igi` | `.agents/skills/igi` |
+| Codex | `~/.agents/skills/igotit` | `.agents/skills/igotit` |
+| Claude Code | `~/.claude/skills/igotit` | `.claude/skills/igotit` |
+| Cursor | `~/.cursor/skills/igotit` | `.cursor/skills/igotit` |
+| OpenCode | `~/.config/opencode/skills/igotit` | `.opencode/skills/igotit` |
+| Gemini CLI | `~/.gemini/skills/igotit` | `.gemini/skills/igotit` |
+| Antigravity | `~/.gemini/config/skills/igotit` | `.agents/skills/igotit` |
 
-The same canonical `skills/igi/` package is used for each target. The installer
+The same canonical `skills/igotit/` package is used for each target. The installer
 honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, and `XDG_CONFIG_HOME`. Custom settings that
 disable an agent's instruction system still need to be addressed in that agent.
 
@@ -100,10 +101,10 @@ Contributors need Go 1.27+. From the repository root:
 
 ```sh
 go test -race ./...
-go run ./cmd/igi-release
+go run ./cmd/igi-release -tag v1.0.0
 ```
 
-The second command prepares the complete native packages under `.build/releases`.
+The second command prepares native packages for that release tag under `.build/releases`.
 For a local test, add `-target windows/amd64`, `-target darwin/arm64`, or the matching
 `OS/architecture`. Engine builds use CGO disabled; the race detector may need a C compiler.
 The engine and storage contracts are documented in [the specification](specification.md).

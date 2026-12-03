@@ -1,4 +1,4 @@
-# igi commands
+# Commands used by the igotit skill
 
 Run from the project or a subdirectory. Graph paths always refer to the project root.
 

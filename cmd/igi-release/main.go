@@ -23,20 +23,25 @@ func sum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:
 func main() {
 	out := flag.String("out", ".build/releases", "output directory")
 	target := flag.String("target", "windows/amd64,windows/arm64,darwin/amd64,darwin/arm64,linux/amd64,linux/arm64", "OS/architecture pairs")
+	tag := flag.String("tag", "", "release tag (defaults to the tag at HEAD)")
 	flag.Parse()
-	if err := build(*out, strings.Split(*target, ",")); err != nil {
+	if *tag == "" {
+		b, err := exec.Command("git", "describe", "--tags", "--exact-match", "HEAD").Output()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Supply the release tag with -tag, or build from a tagged commit.")
+			os.Exit(1)
+		}
+		*tag = strings.TrimSpace(string(b))
+	}
+	if err := build(*out, strings.Split(*target, ","), *tag); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func build(out string, targets []string) error {
-	version, err := os.ReadFile("VERSION")
-	if err != nil {
+func build(out string, targets []string, tag string) error {
+	if err := validTag(tag); err != nil {
 		return err
-	}
-	if strings.TrimSpace(string(version)) != "1.0.0" {
-		return fmt.Errorf("private builds must remain at v1.0.0")
 	}
 	if err := os.MkdirAll(out, 0755); err != nil {
 		return err
@@ -47,7 +52,7 @@ func build(out string, targets []string) error {
 	}
 	defer os.RemoveAll(tmp)
 	base := map[string][]byte{}
-	for _, name := range []string{"VERSION", "LICENSE", "README.md", "docs/setup.md"} {
+	for _, name := range []string{"LICENSE", "README.md", "docs/setup.md"} {
 		b, err := os.ReadFile(name)
 		if err != nil {
 			return err
@@ -61,7 +66,7 @@ func build(out string, targets []string) error {
 		}
 		base[name] = b
 	}
-	err = filepath.WalkDir("skills/igi", func(name string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir("skills/igotit", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -101,7 +106,7 @@ func build(out string, targets []string) error {
 				name += ".exe"
 			}
 			binary := filepath.Join(tmp, name)
-			cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", binary, "./cmd/"+command)
+			cmd := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-ldflags", "-X=igotit/internal/buildinfo.Tag="+tag, "-o", binary, "./cmd/"+command)
 			cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+parts[0], "GOARCH="+parts[1])
 			cmd.Stdout = os.Stdout
 			cmd.Stderr = os.Stderr
@@ -132,7 +137,7 @@ func build(out string, targets []string) error {
 		if err != nil {
 			return err
 		}
-		name := "igi_v1.0.0_" + parts[0] + "_" + parts[1] + ext
+		name := "igotit_" + tag + "_" + parts[0] + "_" + parts[1] + ext
 		if err := os.WriteFile(filepath.Join(out, name), data, 0644); err != nil {
 			return err
 		}
@@ -142,6 +147,22 @@ func build(out string, targets []string) error {
 		return err
 	}
 	fmt.Println("Archives prepared. Publish or replace release assets manually with gh; no remote changes were made.")
+	return nil
+}
+
+func validTag(tag string) error {
+	if tag == "" {
+		return fmt.Errorf("a release tag is required")
+	}
+	for i, c := range tag {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			continue
+		}
+		if i > 0 && strings.ContainsRune("._+-", c) {
+			continue
+		}
+		return fmt.Errorf("release tag must be a plain tag name, such as v1.0.0")
+	}
 	return nil
 }
 func sortedKeys(files map[string][]byte) []string {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"igotit/internal/buildinfo"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,7 +13,7 @@ import (
 	"strings"
 )
 
-const help = `igi setup v1.0.0 — installation and agent integration
+const help = `igotit setup — installation and agent integration
 
 Run install.sh or install.ps1 with no arguments for guided setup.
 
@@ -34,6 +35,10 @@ skills or instructions still need it. Cursor user rules require a manual step.
 
 func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
+	if len(args) == 1 && args[0] == "--version" {
+		fmt.Fprintln(out, "igotit setup "+buildinfo.Tag)
+		return 0
+	}
 	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Fprint(out, help)
 		return 0
@@ -84,7 +89,7 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 		return s, nil
 	}
 	if guided {
-		fmt.Fprintln(out, "igi v1.0.0 setup")
+		fmt.Fprintln(out, "igotit setup")
 		action, err = ask("Action: install, update, instructions-add, instructions-remove, uninstall, status", "install")
 		if err != nil {
 			return fail(err)
@@ -99,7 +104,7 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Fprintf(out, "igi setup v%s\nEngine directory: %s\nReceipt: %s\n", Version, c.Bin, filepath.Join(c.Data, "install.json"))
+		fmt.Fprintf(out, "igotit setup (%s)\nEngine directory: %s\nReceipt: %s\n", buildinfo.Tag, c.Bin, filepath.Join(c.Data, "install.json"))
 		keys := []string{}
 		for name := range s.Entries {
 			keys = append(keys, name)
@@ -127,8 +132,8 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 				return fail(err)
 			}
 		}
-		defaultInstructions := "none"
-		if action == "instructions-add" || action == "instructions-remove" {
+		defaultInstructions := instructions
+		if defaultInstructions == "none" && (action == "instructions-add" || action == "instructions-remove") {
 			defaultInstructions = "user"
 		}
 		instructions, err = ask("Optional persistent instructions: none, user, project, both", defaultInstructions)
@@ -228,9 +233,12 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 			needEngine = true
 		}
 	}
-	undo, err := userPath(c, &s, needEngine)
-	if err != nil {
-		return fail(err)
+	undo := func() error { return nil }
+	if action == "install" || action == "update" || action == "uninstall" {
+		undo, err = userPath(c, &s, needEngine)
+		if err != nil {
+			return fail(err)
+		}
 	}
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -251,7 +259,7 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 	}
 	fmt.Fprintf(out, "\nSetup saved. Receipt: %s\n", stateFile)
 	if action == "install" || action == "update" {
-		fmt.Fprintf(out, "Engine: %s\nRestart your terminal and agent to pick up PATH and skill changes.\nCheck: igi --version\nTry: Use igi while you work on this project.\n", c.Bin)
+		fmt.Fprintf(out, "Engine: %s\nRestart your terminal and agent to pick up PATH and skill changes.\nCheck: igi --version\nTry: Use the igotit skill while you work on this project.\n", c.Bin)
 	}
 	if action == "uninstall" {
 		fmt.Fprintln(out, "Unselected agents, other scopes, and their instructions are retained. Use status to see remaining setup.")

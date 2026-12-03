@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $igiSetup = Join-Path $PSScriptRoot 'igi-setup.exe'
 if (-not (Test-Path -LiteralPath $igiSetup -PathType Leaf)) {
-    throw 'Extract the complete igi release package, then run its install.ps1.'
+    throw 'Extract the complete igotit release package, then run its install.ps1.'
 }
 $igiChecks = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'checksums.txt') |
     Where-Object { $_ -match '^[0-9a-f]{64}  igi-setup\.exe$' })

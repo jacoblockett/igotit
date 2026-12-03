@@ -188,7 +188,7 @@ One JSON object per line. Blank lines ignored.
 
 ## 7. Public skill and setup
 
-The canonical skill is `skills/igi/SKILL.md`, with references and an instruction template beside it. These assets are distributed by the separate installer, not embedded into the graph engine. Setup supports user-wide skills by default, optional project skills, and opt-in instruction addition/removal at both scopes. The skill initializes memory automatically on first use in an identified project.
+The canonical skill is `skills/igotit/SKILL.md`, with references and an instruction template beside it. These assets are distributed by the separate installer, not embedded into the graph engine. Setup supports user-wide skills by default, optional project skills, and opt-in instruction addition/removal at both scopes. The skill initializes memory automatically on first use in an identified project.
 
 ---
 
@@ -196,7 +196,7 @@ The canonical skill is `skills/igi/SKILL.md`, with references and an instruction
 
 The engine gate is `go test -race ./...` plus a CGO-disabled build under `.build/`.
 The separate setup and release gates are documented in [manual releases](releasing.md);
-`go run ./cmd/igi-release` builds both executables for the supported release targets.
+`go run ./cmd/igi-release -tag <release-tag>` builds both executables for the supported release targets.
 No build output belongs at the repository root. Automated engine tests verify every case below:
 
 | # | Given | When | Then |

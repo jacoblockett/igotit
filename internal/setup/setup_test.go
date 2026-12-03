@@ -2,7 +2,9 @@ package setup
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"igotit/internal/buildinfo"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,6 +20,129 @@ func put(t *testing.T, name, body string) {
 	}
 	if err := os.WriteFile(name, []byte(body), 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRollbackPreservesConcurrentEdits(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "instructions.md")
+	put(t, file, "user edit after setup")
+	ch := change{path: file, before: []byte("old"), after: []byte("setup"), existed: true, mode: 0644}
+	if err := rollback(ch); err == nil {
+		t.Fatal("rollback overwrote a concurrent edit")
+	}
+	if get(t, file) != "user edit after setup" {
+		t.Fatal("lost concurrent text")
+	}
+	put(t, file, "setup")
+	if err := rollback(ch); err != nil {
+		t.Fatal(err)
+	}
+	if get(t, file) != "old" {
+		t.Fatal("rollback did not restore its own write")
+	}
+}
+
+func TestLegacySkillIdentityMigration(t *testing.T) {
+	for _, edited := range []bool{false, true} {
+		t.Run(fmt.Sprint(edited), func(t *testing.T) {
+			c, _ := fixture(t)
+			c.Agents = []string{"codex", "cursor"}
+			c.Instructions = "both"
+			operate(t, c, "install")
+			stateFile := filepath.Join(c.Data, "install.json")
+			s, err := loadState(stateFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := map[string]Entry{}
+			var legacySkill string
+			for path, e := range s.Entries {
+				if e.Kind == "skill" {
+					old := strings.Replace(path, string(filepath.Separator)+"skills"+string(filepath.Separator)+"igotit"+string(filepath.Separator), string(filepath.Separator)+"skills"+string(filepath.Separator)+"igi"+string(filepath.Separator), 1)
+					b := get(t, path)
+					if filepath.Base(path) == "SKILL.md" {
+						b = strings.ReplaceAll(b, "name: igotit", "name: igi")
+						legacySkill = old
+					}
+					put(t, old, b)
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+					path = old
+					e.Hash = digest([]byte(b))
+				}
+				if e.Kind == "instructions" {
+					b := strings.ReplaceAll(get(t, path), "`igotit` skill", "`igi` skill")
+					put(t, path, b)
+					a, z, err := blockRange([]byte(b))
+					if err != nil {
+						t.Fatal(err)
+					}
+					e.Hash = digest([]byte(b)[a:z])
+				}
+				next[path] = e
+			}
+			s.Entries = next
+			b, err := json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			put(t, stateFile, string(b))
+			if edited {
+				put(t, legacySkill, "edited legacy skill")
+			}
+			c.Instructions = "none"
+			if edited {
+				var out, stderr bytes.Buffer
+				code := Run([]string{"update", "--home", c.Home, "--package", c.Package, "--agents", "codex,cursor", "--yes"}, strings.NewReader(""), &out, &stderr)
+				if code == 0 || !strings.Contains(stderr.String(), "edited legacy skill") {
+					t.Fatal(code, stderr.String())
+				}
+				if get(t, legacySkill) != "edited legacy skill" {
+					t.Fatal("legacy edit lost")
+				}
+				return
+			}
+			operate(t, c, "update")
+			for _, agent := range c.Agents {
+				if !strings.Contains(get(t, filepath.Join(c.skillDir(agent), "SKILL.md")), "name: igotit") {
+					t.Fatal("skill identity not corrected")
+				}
+				old := filepath.Join(filepath.Dir(c.skillDir(agent)), "igi", "SKILL.md")
+				if exists(old) {
+					t.Fatal("old skill still discoverable")
+				}
+				for _, scope := range []string{"user", "project"} {
+					name, _, manual := c.instructionTarget(agent, scope)
+					if manual != "" {
+						continue
+					}
+					text := get(t, name)
+					if strings.Contains(text, "`igi` skill") || !strings.Contains(text, "`igotit` skill") {
+						t.Fatal("old skill name in instructions", name)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestInstallerPromptUsesPublicSkillName(t *testing.T) {
+	c, _ := fixture(t)
+	c.Agents = []string{"codex"}
+	out := operate(t, c, "install")
+	if !strings.Contains(out, "Use the igotit skill") || strings.Contains(out, "Try: Use igi") {
+		t.Fatal(out)
+	}
+}
+
+func TestProjectHomeCaseAliasIsRejected(t *testing.T) {
+	c, _ := fixture(t)
+	c.OS = "windows"
+	c.Project = c.Home
+	c.Home = strings.ToUpper(c.Home)
+	if err := validProject(c); err == nil {
+		t.Fatal("home directory accepted as project through a case alias")
 	}
 }
 func get(t *testing.T, name string) string {
@@ -46,13 +171,13 @@ func fixture(t *testing.T) (Config, map[string][]byte) {
 	}
 	c.Project = project
 	c.Agents = append([]string{}, Agents...)
-	files := map[string][]byte{"VERSION": []byte(Version + "\n"), "igi": []byte("test engine"), "igi.exe": []byte("test engine")}
+	files := map[string][]byte{"igi": []byte("test engine"), "igi.exe": []byte("test engine")}
 	for _, rel := range []string{"SKILL.md", "references/cli.md", "assets/instructions.md"} {
-		b, err := os.ReadFile(filepath.Join("..", "..", "skills", "igi", filepath.FromSlash(rel)))
+		b, err := os.ReadFile(filepath.Join("..", "..", "skills", "igotit", filepath.FromSlash(rel)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		files["skills/igi/"+rel] = b
+		files["skills/igotit/"+rel] = b
 	}
 	keys := []string{}
 	for name := range files {
@@ -89,7 +214,7 @@ func TestInstallerLifecycleAllAgentsAndScopes(t *testing.T) {
 			c, files := fixture(t)
 			c.OS = osName
 			c.Instructions = "both"
-			state := State{Version: Version, Entries: map[string]Entry{}}
+			state := State{Version: buildinfo.Tag, Entries: map[string]Entry{}}
 			put(t, filepath.Join(c.Project, ".igi", "ledger.jsonl"), "keep memory\n")
 			for range 2 {
 				tx, next, err := Plan(c, "install", state, files, &bytes.Buffer{})
@@ -102,7 +227,7 @@ func TestInstallerLifecycleAllAgentsAndScopes(t *testing.T) {
 				state = next
 			}
 			for _, agent := range Agents {
-				if !strings.Contains(get(t, filepath.Join(c.skillDir(agent), "SKILL.md")), "name: igi") {
+				if !strings.Contains(get(t, filepath.Join(c.skillDir(agent), "SKILL.md")), "name: igotit") {
 					t.Fatal(agent)
 				}
 				if !strings.Contains(get(t, filepath.Join(c.skillDir(agent), "assets", "engine-path.txt")), c.Bin) {
@@ -300,14 +425,11 @@ func TestManualFallbackIsNotReportedAsComplete(t *testing.T) {
 }
 
 func TestPackageVerificationAndCancellation(t *testing.T) {
-	if strings.TrimSpace(get(t, filepath.Join("..", "..", "VERSION"))) != Version {
-		t.Fatal("installer version differs from VERSION")
-	}
 	c, _ := fixture(t)
 	if _, err := validatePackage(c.Package); err != nil {
 		t.Fatal(err)
 	}
-	put(t, filepath.Join(c.Package, "skills", "igi", "SKILL.md"), "tampered")
+	put(t, filepath.Join(c.Package, "skills", "igotit", "SKILL.md"), "tampered")
 	if _, err := validatePackage(c.Package); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
 		t.Fatal("tampered package accepted", err)
 	}

@@ -2,7 +2,7 @@
 set -eu
 igi_setup_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if [ ! -x "$igi_setup_dir/igi-setup" ]; then
-  echo 'Extract the complete igi release package, then run its install.sh.' >&2
+  echo 'Extract the complete igotit release package, then run its install.sh.' >&2
   exit 1
 fi
 igi_expected=$(awk '$2 == "igi-setup" { print $1 }' "$igi_setup_dir/checksums.txt")

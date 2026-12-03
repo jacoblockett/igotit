@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"igotit/internal/buildinfo"
 	"os"
 	"path/filepath"
 	"sort"
@@ -82,10 +83,7 @@ func TestMatrix1Bootstrap(t *testing.T) {
 	}
 	run(t, root, "", 2, "init", "--skill")
 	run(t, root, "", 2, "init", "--agents-md")
-	has(t, run(t, root, "", 0, "--version"), "igi v1.0.0")
-	if strings.TrimSpace(string(read(t, filepath.Join("..", "..", "VERSION")))) != Version {
-		t.Fatal("engine version differs from VERSION")
-	}
+	has(t, run(t, root, "", 0, "--version"), "igi "+buildinfo.Tag)
 	ignore := string(read(t, filepath.Join(root, ".igi", ".gitignore")))
 	has(t, ignore, "cache.db\n", "cache.db-wal\n", "cache.db-shm\n", ".lock\n")
 }

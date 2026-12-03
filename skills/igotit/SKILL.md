@@ -1,13 +1,13 @@
 ---
-name: igi
-description: Use igi for persistent project memory, decisions, clarifications, tasks, and file context across coding sessions. Use when resuming work, planning edits, debugging, or handing off a project that uses igi.
+name: igotit
+description: Keep persistent project memory, decisions, clarifications, tasks, and file context across coding sessions using the igi command. Use when resuming work, planning edits, debugging, or handing off a project that uses igotit.
 license: MIT
-compatibility: Requires the igi v1.0.0 executable on PATH and an agent able to run shell commands.
+compatibility: Requires the igi executable and an agent able to run shell commands.
 ---
 
-# igi
+# igotit
 
-Keep useful project context between sessions. The engine is installed separately;
+The skill is named `igotit`; its command is `igi`. Keep useful project context between sessions. The engine is installed separately;
 this skill contains instructions and references. If `igi --version` fails, read
 `assets/engine-path.txt` if present (written by the installer) and try that exact
 executable path, quoted for the shell. Use that path for subsequent commands when

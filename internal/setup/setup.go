@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"igotit/internal/buildinfo"
 	"io"
 	"io/fs"
 	"os"
@@ -18,7 +19,6 @@ import (
 	"strings"
 )
 
-const Version = "1.0.0"
 const start = "<!-- igi:start -->"
 const end = "<!-- igi:end -->"
 
@@ -32,14 +32,15 @@ type Config struct {
 }
 
 type Entry struct {
-	Kind      string   `json:"kind"`
-	Scope     string   `json:"scope"`
-	Project   string   `json:"project,omitempty"`
-	Agents    []string `json:"agents,omitempty"`
-	Hash      string   `json:"sha256,omitempty"`
-	Separator string   `json:"separator,omitempty"`
-	Created   bool     `json:"created,omitempty"`
-	Manual    string   `json:"manual,omitempty"`
+	Kind         string   `json:"kind"`
+	Scope        string   `json:"scope"`
+	Project      string   `json:"project,omitempty"`
+	Agents       []string `json:"agents,omitempty"`
+	Hash         string   `json:"sha256,omitempty"`
+	Separator    string   `json:"separator,omitempty"`
+	Created      bool     `json:"created,omitempty"`
+	Manual       string   `json:"manual,omitempty"`
+	ManualTarget string   `json:"manual_target,omitempty"`
 }
 type State struct {
 	Version          string           `json:"version"`
@@ -117,10 +118,10 @@ func Defaults(home, pkg string) (Config, error) {
 func (c Config) skillDir(agent string) string {
 	if c.Scope == "project" {
 		dir := map[string]string{"codex": ".agents", "claude-code": ".claude", "cursor": ".cursor", "opencode": ".opencode", "gemini-cli": ".gemini", "antigravity": ".agents"}[agent]
-		return filepath.Join(c.Project, dir, "skills", "igi")
+		return filepath.Join(c.Project, dir, "skills", "igotit")
 	}
 	base := map[string]string{"codex": filepath.Join(c.Home, ".agents"), "claude-code": c.claudeRoot(), "cursor": filepath.Join(c.Home, ".cursor"), "opencode": filepath.Join(c.configRoot(), "opencode"), "gemini-cli": filepath.Join(c.Home, ".gemini"), "antigravity": filepath.Join(c.Home, ".gemini", "config")}[agent]
-	return filepath.Join(base, "skills", "igi")
+	return filepath.Join(base, "skills", "igotit")
 }
 
 func exists(name string) bool { _, err := os.Stat(name); return err == nil }
@@ -190,7 +191,7 @@ func (c Config) instructionTarget(agent, scope string) (file, prefix, manual str
 		case "claude-code":
 			return claude, "", ""
 		case "cursor":
-			return filepath.Join(c.Project, ".cursor", "rules", "igi.mdc"), "---\nalwaysApply: true\n---\n", ""
+			return ruleTarget(filepath.Join(c.Project, ".cursor", "rules"), "igotit.mdc", "igi.mdc"), "---\nalwaysApply: true\n---\n", ""
 		case "opencode":
 			if !exists(agents) && exists(claude) {
 				return claude, "", ""
@@ -219,7 +220,7 @@ func (c Config) instructionTarget(agent, scope string) (file, prefix, manual str
 	case "claude-code":
 		return filepath.Join(c.claudeRoot(), "CLAUDE.md"), "", ""
 	case "cursor":
-		return "", "", "Cursor: add or remove the marked igi block in Settings > Rules > User Rules. This user-wide step must be completed manually."
+		return "", "", "Cursor: add or remove the marked igotit block in Settings > Rules > User Rules. This user-wide step must be completed manually."
 	case "opencode":
 		native := filepath.Join(c.configRoot(), "opencode", "AGENTS.md")
 		fallback := filepath.Join(c.claudeRoot(), "CLAUDE.md")
@@ -234,9 +235,18 @@ func (c Config) instructionTarget(agent, scope string) (file, prefix, manual str
 		}
 		return filepath.Join(c.Home, ".gemini", name), "", ""
 	case "antigravity":
-		return filepath.Join(c.Home, ".gemini", "config", "rules", "igi.md"), "---\ntrigger: always_on\n---\n", ""
+		return ruleTarget(filepath.Join(c.Home, ".gemini", "config", "rules"), "igotit.md", "igi.md"), "---\ntrigger: always_on\n---\n", ""
 	}
 	return "", "", "unsupported instruction target"
+}
+
+func ruleTarget(dir, current, legacy string) string {
+	path := filepath.Join(dir, current)
+	old := filepath.Join(dir, legacy)
+	if !exists(path) && exists(old) {
+		return old
+	}
+	return path
 }
 
 func readFile(name string) ([]byte, bool, error) {
@@ -316,7 +326,12 @@ func writeFile(name string, b []byte, mode fs.FileMode) error {
 func (t *transaction) apply() error {
 	for i, ch := range t.changes {
 		// Detect changes since planning before overwriting any user content.
-		current, present, err := readFile(ch.path)
+		err := safePath(ch.path)
+		var current []byte
+		var present bool
+		if err == nil {
+			current, present, err = readFile(ch.path)
+		}
 		if err == nil && (present != ch.existed || !bytes.Equal(current, ch.before)) {
 			err = fmt.Errorf("file changed during setup: %s", ch.path)
 		}
@@ -332,18 +347,30 @@ func (t *transaction) apply() error {
 		}
 		if err != nil {
 			for j := i - 1; j >= 0; j-- {
-				old := t.changes[j]
-				if old.existed {
-					err = errors.Join(err, writeFile(old.path, old.before, old.mode))
-				} else {
-					e := os.Remove(old.path)
-					if !errors.Is(e, os.ErrNotExist) {
-						err = errors.Join(err, e)
-					}
-				}
+				err = errors.Join(err, rollback(t.changes[j]))
 			}
 			return err
 		}
+	}
+	return nil
+}
+
+func rollback(ch change) error {
+	if err := safePath(ch.path); err != nil {
+		return err
+	}
+	current, present, err := readFile(ch.path)
+	if err != nil {
+		return err
+	}
+	if ch.remove && present || !ch.remove && (!present || !bytes.Equal(current, ch.after)) {
+		return fmt.Errorf("file changed after setup wrote it; preserving concurrent edit: %s", ch.path)
+	}
+	if ch.existed {
+		return writeFile(ch.path, ch.before, ch.mode)
+	}
+	if err := os.Remove(ch.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -368,7 +395,7 @@ func addInstructions(before []byte, prefix, body string, entry Entry, owned bool
 	if owned && entry.Hash != "" && a >= 0 && digest(before[a:z]) != entry.Hash {
 		return nil, entry, fmt.Errorf("managed instruction block was edited; remove it manually before replacing")
 	}
-	block := []byte(start + "\n## Project memory (igi)\n" + strings.TrimSpace(body) + "\n" + end)
+	block := []byte(start + "\n## Project memory (igotit)\n" + strings.TrimSpace(body) + "\n" + end)
 	if a >= 0 {
 		after := append([]byte{}, before[:a]...)
 		after = append(after, block...)
@@ -428,7 +455,7 @@ func loadState(name string) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	s := State{Version: Version, Entries: map[string]Entry{}}
+	s := State{Version: buildinfo.Tag, Entries: map[string]Entry{}}
 	if present {
 		if err := json.Unmarshal(b, &s); err != nil {
 			return s, fmt.Errorf("invalid installer receipt %s: %w", name, err)
@@ -441,14 +468,7 @@ func loadState(name string) (State, error) {
 }
 
 func validatePackage(dir string) (map[string][]byte, error) {
-	b, err := os.ReadFile(filepath.Join(dir, "VERSION"))
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(string(b)) != Version {
-		return nil, fmt.Errorf("package must be v%s", Version)
-	}
-	b, err = os.ReadFile(filepath.Join(dir, "checksums.txt"))
+	b, err := os.ReadFile(filepath.Join(dir, "checksums.txt"))
 	if err != nil {
 		return nil, fmt.Errorf("use a complete release package: %w", err)
 	}
@@ -487,7 +507,7 @@ func validatePackage(dir string) (map[string][]byte, error) {
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-	for _, required := range []string{"VERSION", "skills/igi/SKILL.md", "skills/igi/assets/instructions.md", "skills/igi/references/cli.md"} {
+	for _, required := range []string{"skills/igotit/SKILL.md", "skills/igotit/assets/instructions.md", "skills/igotit/references/cli.md"} {
 		if files[required] == nil {
 			return nil, fmt.Errorf("package missing %s", required)
 		}
@@ -504,7 +524,7 @@ func validProject(c Config) error {
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || p == c.Home || filepath.Dir(p) == p {
+	if !info.IsDir() || p == c.Home || c.OS == "windows" && strings.EqualFold(p, c.Home) || filepath.Dir(p) == p {
 		return fmt.Errorf("choose an existing project directory, not a home or drive root")
 	}
 	return nil
@@ -556,6 +576,9 @@ func Plan(c Config, action string, s State, files map[string][]byte, out io.Writ
 		}
 	}
 	if action == "install" || action == "update" {
+		if err := migrateSkillName(t, &s, c, files, out); err != nil {
+			return nil, s, err
+		}
 		binary := "igi"
 		if c.OS == "windows" {
 			binary += ".exe"
@@ -570,14 +593,14 @@ func Plan(c Config, action string, s State, files map[string][]byte, out io.Writ
 		}
 		keys := []string{}
 		for rel := range files {
-			if strings.HasPrefix(rel, "skills/igi/") {
+			if strings.HasPrefix(rel, "skills/igotit/") {
 				keys = append(keys, rel)
 			}
 		}
 		sort.Strings(keys)
 		for _, agent := range c.Agents {
 			for _, rel := range keys {
-				name := filepath.Join(c.skillDir(agent), filepath.FromSlash(strings.TrimPrefix(rel, "skills/igi/")))
+				name := filepath.Join(c.skillDir(agent), filepath.FromSlash(strings.TrimPrefix(rel, "skills/igotit/")))
 				project := ""
 				if c.Scope == "project" {
 					project = c.Project
@@ -618,7 +641,7 @@ func Plan(c Config, action string, s State, files map[string][]byte, out io.Writ
 		}
 	}
 	if action == "install" || action == "update" || action == "instructions-add" {
-		body := string(files["skills/igi/assets/instructions.md"])
+		body := string(files["skills/igotit/assets/instructions.md"])
 		if len(instructionScopes(c.Instructions)) > 0 && body == "" {
 			return nil, s, fmt.Errorf("instruction template missing from package")
 		}
@@ -634,7 +657,7 @@ func Plan(c Config, action string, s State, files map[string][]byte, out io.Writ
 					if c.ConfirmManual {
 						status = "user-confirmed add"
 					}
-					s.Entries[key] = Entry{Kind: "manual", Scope: scope, Project: c.Project, Agents: []string{agent}, Manual: status}
+					s.Entries[key] = Entry{Kind: "manual", Scope: scope, Project: c.Project, Agents: []string{agent}, Manual: status, ManualTarget: manual}
 					fmt.Fprintf(out, "MANUAL %s: %s\n%s\n%s\n%s\n", status, manual, start, body, end)
 					continue
 				}
@@ -715,7 +738,11 @@ func Plan(c Config, action string, s State, files map[string][]byte, out io.Writ
 				}
 			}
 			if e.Kind == "manual" {
-				fmt.Fprintf(out, "MANUAL PENDING remove for %s: remove only the marked igi block in the agent's user rules.\n", strings.Join(e.Agents, ","))
+				status := "PENDING"
+				if c.ConfirmManual {
+					status = "user-confirmed"
+				}
+				fmt.Fprintf(out, "MANUAL %s remove [%s] for %s: remove only the marked igotit block. %s\n", status, e.Scope, strings.Join(e.Agents, ","), e.ManualTarget)
 				if c.ConfirmManual {
 					delete(s.Entries, name)
 				} else {
@@ -803,7 +830,7 @@ func Plan(c Config, action string, s State, files map[string][]byte, out io.Writ
 			}
 		}
 	}
-	s.Version = Version
+	s.Version = buildinfo.Tag
 	return t, s, nil
 }
 
@@ -868,5 +895,113 @@ func planOwned(t *transaction, s *State, name string, b []byte, kind, scope, pro
 		return err
 	}
 	s.Entries[name] = Entry{Kind: kind, Scope: scope, Project: project, Agents: union(e.Agents, agents), Hash: digest(b)}
+	return nil
+}
+
+// Repair installations produced before the public skill name was corrected.
+// Only receipt-owned files are migrated; user edits still require reconciliation.
+func migrateSkillName(t *transaction, s *State, c Config, files map[string][]byte, out io.Writer) error {
+	roots := []string{}
+	for _, agent := range c.Agents {
+		roots = append(roots, filepath.Join(filepath.Dir(c.skillDir(agent)), "igi")+string(filepath.Separator))
+	}
+	keys := []string{}
+	for path := range s.Entries {
+		keys = append(keys, path)
+	}
+	sort.Strings(keys)
+	migrated := false
+	for _, path := range keys {
+		e := s.Entries[path]
+		if e.Kind != "skill" || e.Scope != c.Scope || e.Scope == "project" && e.Project != c.Project {
+			continue
+		}
+		old := false
+		for _, root := range roots {
+			if strings.HasPrefix(path, root) {
+				old = true
+				break
+			}
+		}
+		if !old {
+			continue
+		}
+		left := []string{}
+		selected := false
+		for _, agent := range e.Agents {
+			if member(c.Agents, agent) {
+				selected = true
+			} else {
+				left = append(left, agent)
+			}
+		}
+		if !selected {
+			continue
+		}
+		migrated = true
+		if len(left) > 0 {
+			e.Agents = left
+			s.Entries[path] = e
+			continue
+		}
+		b, present, err := readFile(path)
+		if err != nil {
+			return err
+		}
+		if present {
+			if digest(b) != e.Hash {
+				return fmt.Errorf("preserving edited legacy skill: %s; reconcile it before upgrading", path)
+			}
+			if err := t.add(path, nil, true, 0644); err != nil {
+				return err
+			}
+		}
+		delete(s.Entries, path)
+	}
+	if !migrated {
+		return nil
+	}
+	body := string(files["skills/igotit/assets/instructions.md"])
+	for _, path := range keys {
+		e, ok := s.Entries[path]
+		if !ok || (e.Kind != "instructions" && e.Kind != "manual") {
+			continue
+		}
+		selected := false
+		for _, agent := range e.Agents {
+			if member(c.Agents, agent) {
+				selected = true
+				break
+			}
+		}
+		if !selected {
+			continue
+		}
+		if e.Kind == "manual" {
+			e.Manual = "PENDING add"
+			e.ManualTarget = "Replace any old skill-name reference with igotit in the agent's native rules."
+			s.Entries[path] = e
+			fmt.Fprintf(out, "MANUAL PENDING update [%s] for %s: %s\n%s\n%s\n%s\n", e.Scope, strings.Join(e.Agents, ","), e.ManualTarget, start, body, end)
+			continue
+		}
+		before, present, err := readFile(path)
+		if err != nil {
+			return err
+		}
+		if !present {
+			continue
+		}
+		if !strings.Contains(string(before), "`igi` skill") {
+			continue
+		}
+		after, entry, err := addInstructions(before, "", body, e, true)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		if err := t.add(path, after, false, 0644); err != nil {
+			return err
+		}
+		s.Entries[path] = entry
+	}
 	return nil
 }

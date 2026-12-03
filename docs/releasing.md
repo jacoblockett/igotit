@@ -1,18 +1,21 @@
 # Manual releases
 
-Use `gh` manually. There are no release workflows. Keep `VERSION`, engine/setup
-version strings, and release assets at **v1.0.0 while the repository is private**.
-Private test builds replace assets of that release; they do not increment the version.
+Use `gh` manually. There are no release workflows or version files. The release tag
+is the only version source; the packager stamps that tag into both executables.
+Use **v1.0.0 while the repository is private**. Replace that release's assets for
+private test builds instead of incrementing its tag.
 
 From the repository root, check the code and prepare all six platform packages:
 
 ```sh
 go test -race ./...
 go vet ./...
-go run ./cmd/igi-release
+go run ./cmd/igi-release -tag v1.0.0
 ```
 
-The builder creates Windows ZIP and macOS/Linux tar.gz archives for amd64 and arm64,
+Without `-tag`, the builder uses the tag at the checked-out commit and fails if there
+is none. Untagged `go build` binaries report `dev`. The builder creates Windows ZIP
+and macOS/Linux tar.gz archives for amd64 and arm64,
 with executable permissions, engine, separate installer, skill, documentation, and
 checksums. It makes no remote changes. Test the matching native package's installer
 using `--home` and `--project` directories inside a temporary test workspace.
@@ -21,13 +24,13 @@ After the intended commit is available on GitHub, create a draft using its SHA:
 
 ```sh
 gh release create v1.0.0 --repo jacoblockett/igotit --target COMMIT_SHA --draft --title v1.0.0 --notes "igi engine, skill, and guided installers."
-gh release upload v1.0.0 .build/releases/igi_v1.0.0_* .build/releases/SHA256SUMS --repo jacoblockett/igotit --clobber
+gh release upload v1.0.0 .build/releases/igotit_v1.0.0_* .build/releases/SHA256SUMS --repo jacoblockett/igotit --clobber
 ```
 
 In PowerShell, expand the upload file list explicitly:
 
 ```powershell
-$igiAssets = (Get-ChildItem .build/releases/igi_v1.0.0_* -File).FullName
+$igiAssets = (Get-ChildItem .build/releases/igotit_v1.0.0_* -File).FullName
 gh release upload v1.0.0 @igiAssets .build/releases/SHA256SUMS --repo jacoblockett/igotit --clobber
 ```
 
