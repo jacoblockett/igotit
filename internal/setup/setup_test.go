@@ -237,6 +237,10 @@ func TestRunInitDiffUpdateAndConfirm(t *testing.T) {
 
 func TestHelpAndSymlinkRejection(t *testing.T) {
 	var out, stderr bytes.Buffer
+	if code := RunInit(t.TempDir(), []string{"--help"}, nil, &out, &stderr); code != 0 || !strings.Contains(out.String(), "igotit init") || !strings.Contains(out.String(), "--update") {
+		t.Fatalf("init --help: %d %s", code, out.String())
+	}
+	out.Reset()
 	if code := RunAddAgents(t.TempDir(), []string{"--help"}, &out, &stderr); code != 0 || !strings.Contains(out.String(), "igotit add-agents") {
 		t.Fatalf("add-agents --help: %d %s", code, out.String())
 	}

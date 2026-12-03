@@ -32,8 +32,6 @@ var Agents = []string{"codex", "claude-code", "cursor", "opencode", "gemini-cli"
 type Config struct {
 	Home              string
 	Project           string
-	Scope             string
-	Agents            []string
 	IgnoreEnvironment bool
 }
 
@@ -56,7 +54,7 @@ func Defaults(home, project string) (Config, error) {
 			return Config{}, err
 		}
 	}
-	return Config{Home: home, Project: project, Scope: "project", IgnoreEnvironment: custom}, nil
+	return Config{Home: home, Project: project, IgnoreEnvironment: custom}, nil
 }
 
 func (c Config) envPath(key, fallback string) string {
@@ -372,7 +370,7 @@ func stripBlock(before []byte) ([]byte, bool, error) {
 	return after, false, nil
 }
 
-func addAgentBlocks(c Config, agents []string, scope string, skipExisting bool, out io.Writer) error {
+func addAgentBlocks(c Config, agents []string, scope string, out io.Writer) error {
 	files, err := EmbeddedSkillFiles()
 	if err != nil {
 		return err
@@ -397,14 +395,6 @@ func addAgentBlocks(c Config, agents []string, scope string, skipExisting bool, 
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if skipExisting {
-			if a, _, brErr := blockRange(before); brErr == nil && a >= 0 {
-				staged[target] = true
-				touched[target] = true
-				fmt.Fprintf(out, "  instructions (already present): %s\n", target)
-				continue
-			}
-		}
 		after, err := injectBlock(before, prefix, body)
 		if err != nil {
 			return fmt.Errorf("%s: %w", target, err)
@@ -414,7 +404,6 @@ func addAgentBlocks(c Config, agents []string, scope string, skipExisting bool, 
 		}
 		staged[target] = true
 		touched[target] = true
-		fmt.Fprintf(out, "  instructions: %s\n", target)
 	}
 	return nil
 }
@@ -452,12 +441,10 @@ func removeAgentBlocks(c Config, agents []string, scope string, out io.Writer) e
 			if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			fmt.Fprintf(out, "  removed: %s\n", target)
 		} else {
 			if err := writeAtomic(target, after, 0644); err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "  cleaned: %s\n", target)
 		}
 	}
 	return nil
@@ -567,7 +554,7 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 		return inputFail(err)
 	}
 	if add {
-		if err := addAgentBlocks(c, agents, scope, false, out); err != nil {
+		if err := addAgentBlocks(c, agents, scope, out); err != nil {
 			return fail(err)
 		}
 	} else {
@@ -575,6 +562,7 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 			return fail(err)
 		}
 	}
+	fmt.Fprintln(out, "Done.")
 	return 0
 }
 
@@ -731,7 +719,14 @@ func runInitInternal(cwd, home string, args []string, initStore func(string) int
 	fs.BoolVar(&userScope, "user", false, "install skill file and agent instructions at user scope")
 	fs.BoolVar(&update, "update", false, "update existing skill or agent instruction files without prompting")
 	fs.StringVar(&agentList, "agents", "", "comma-separated agents or 'all' (defaults to detected)")
+	fs.Usage = func() {
+		fmt.Fprintf(out, "Usage: igotit init [--no-skill-file] [--no-agents-file] [--user] [--update] [--agents LIST]\n\nFlags:\n%s", fs.FlagUsages())
+	}
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			fs.Usage()
+			return 0
+		}
 		return inputFail(err)
 	}
 	if fs.NArg() != 0 {

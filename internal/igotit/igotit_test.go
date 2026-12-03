@@ -81,8 +81,7 @@ func TestMatrix1Bootstrap(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, ".agents")); !os.IsNotExist(err) {
 		t.Fatal("engine installed a skill")
 	}
-	run(t, root, "", 2, "init", "--skill")
-	run(t, root, "", 2, "init", "--agents-md")
+	run(t, root, "", 2, "init", "--unknown-flag")
 	has(t, run(t, root, "", 0, "--version"), "igotit "+buildinfo.Tag)
 	has(t, run(t, root, "", 0, "-v"), "igotit "+buildinfo.Tag)
 	has(t, run(t, root, "", 0, "version"), "igotit "+buildinfo.Tag)

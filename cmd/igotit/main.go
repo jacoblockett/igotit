@@ -28,13 +28,14 @@ func main() {
 		case "remove-agents":
 			os.Exit(setup.RunRemoveAgents(base, args[1:], os.Stdout, os.Stderr))
 		case "init":
-			if !hasHelpFlag(args[1:]) {
-				initStore := func(project string) int {
-					return igotit.Run(project, []string{"init"}, os.Stdin, io.Discard, os.Stderr)
-				}
-				os.Exit(setup.RunInit(base, args[1:], initStore, os.Stdout, os.Stderr))
+			initStore := func(project string) int {
+				return igotit.Run(project, []string{"init"}, os.Stdin, io.Discard, os.Stderr)
 			}
+			os.Exit(setup.RunInit(base, args[1:], initStore, os.Stdout, os.Stderr))
 		case "help":
+			if len(args) == 2 && args[1] == "init" {
+				os.Exit(setup.RunInit(base, []string{"--help"}, nil, os.Stdout, os.Stderr))
+			}
 			if len(args) == 2 && args[1] == "add-agents" {
 				os.Exit(setup.RunAddAgents(base, []string{"--help"}, os.Stdout, os.Stderr))
 			}
@@ -82,13 +83,4 @@ func parseGlobalPath(cwd string, args []string) (string, []string, error) {
 		p = filepath.Dir(p)
 	}
 	return p, rest, nil
-}
-
-func hasHelpFlag(args []string) bool {
-	for _, a := range args {
-		if a == "--help" || a == "-h" {
-			return true
-		}
-	}
-	return false
 }
