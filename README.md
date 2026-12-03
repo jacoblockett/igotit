@@ -1,12 +1,10 @@
 # igotit
 
-Give your coding agent a memory that survives the next session: project decisions,
-unfinished tasks, file context, contracts, and approaches that already failed.
-The skill is named **igotit**; its local command is **igi**.
+A local knowledge, task, and codebase graph for AI coding agents. Igotit lets agents canonicalize, tag, relate, and query decisions, tasks, files, contracts, and debugging history across sessions instead of repeatedly grepping the codebase, re-reading full files, or relying on stale markdown documents.
 
-## Quick Start
+## Installation
 
-### 1. Install `igi`
+### Prebuilt binary
 
 **macOS / Linux**
 ```sh
@@ -18,29 +16,53 @@ curl -fsSL https://raw.githubusercontent.com/jacoblockett/igotit/main/scripts/in
 irm https://raw.githubusercontent.com/jacoblockett/igotit/main/scripts/install.ps1 | iex
 ```
 
-Downloads, verifies, and adds `igi` to your `PATH`. No Go or Node.js required.
-Restart your terminal afterward.
+Restart your terminal after installing so `igi` is on your `PATH`.
 
-### 2. Initialize your project
+### Build from source
+
+Requires Go 1.27+.
+
+```sh
+git clone https://github.com/jacoblockett/igotit.git
+cd igotit
+CGO_ENABLED=0 go build -o igi ./cmd/igi
+```
+
+Move the resulting `igi` binary onto your `PATH`.
+
+### Initialize a project
+
+Navigate to the project you want to track and run:
 
 ```sh
 cd your-project
 igi init
 ```
 
-`igi init` creates `.igi/` and walks you through two quick options for your coding
-agents (Codex, Claude Code, Cursor, OpenCode, Gemini CLI, Antigravity):
-- Installing the **igotit** skill locally in the project (or globally at user level;
-  automatically noted as optional if you already have it at user level).
-- Injecting the **igotit** block into the project's `AGENTS.md` / agent rules so
-  agents use it automatically without being reminded.
+`igi init` initializes project memory and prompts you to:
+1. Install the `igotit` skill locally in the project or globally at the user level. If a user-level skill is already detected, local installation is noted as optional.
+2. Inject the `igotit` instruction block into your project's `AGENTS.md` or agent-specific rule file so your coding agents use `igi` automatically.
 
-### 3. Start working
+Supported agents: Codex, Claude Code, Cursor, OpenCode, Gemini CLI, and Antigravity.
 
-Just start talking to your agent in that project — it reads `AGENTS.md` and uses
-**igotit** automatically. Commit `.igi/ledger.jsonl` to share project memory with
-your team.
+## Updating and Uninstall
 
-Run `igi setup` anytime to inspect status, update, remove instructions, or uninstall.
+To update `igi`, re-run the installation command above.
 
-[Setup help](docs/setup.md) · [Command reference](skills/igotit/references/cli.md) · [MIT license](LICENSE)
+To remove the injected instruction block from a project's agent files without touching project memory:
+
+```sh
+igi remove-agents
+```
+
+To remove `igi` completely, delete the binary:
+- macOS / Linux: `~/.local/bin/igi`
+- Windows: `%LOCALAPPDATA%\Programs\igotit\bin\igi.exe`
+
+## Documentation
+
+- [CLI Reference](skills/igotit/references/cli.md)
+
+## License
+
+- [MIT License](LICENSE)

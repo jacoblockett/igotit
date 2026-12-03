@@ -1,41 +1,36 @@
 ---
 name: igotit
-description: Keep persistent project memory, decisions, clarifications, tasks, and file context across coding sessions using the igi command. Use when resuming work, planning edits, debugging, or handing off a project that uses igotit.
+description: Keep persistent project memory, decisions, clarifications, tasks, contracts, and file context across coding sessions using the igi command. Use when resuming work, planning edits, debugging, or handing off a project that uses igotit.
 license: MIT
 compatibility: Requires the igi executable and an agent able to run shell commands.
 ---
 
 # igotit
 
-The skill is named `igotit`; its command is `igi`. Keep useful project context between sessions. The engine is installed separately;
-this skill contains instructions and references. If `igi --version` fails, read
-`assets/engine-path.txt` if present (written by the installer) and try that exact
-executable path, quoted for the shell. Use that path for subsequent commands when
-needed. Otherwise ask the user to run the installer or restart their terminal and agent.
-Do not claim that installing this skill alone installed the engine or persistent instructions.
+The skill is named `igotit`; its command is `igi`. If `igi --version` fails, read
+`assets/engine-path.txt` if present and run that exact quoted executable path.
+Otherwise ask the user to install `igi` or restart their terminal and agent.
 
 ## Start or resume
 
-1. Identify the active project root from the agent's workspace or repository. Reuse an existing ancestor `.igi/` store. Never initialize the home directory, drive root, or an unrelated parent merely because the agent started there. Ask for the project location if it is ambiguous.
-2. If the project has no `.igi/`, run `igi init --quiet` in its root automatically. This creates empty memory; it does not scan or summarize the project.
-3. Run `igi brief` (and `igi stats` to see mapped coverage and active tags) before exploring the project. Query `igi find` (by text, `--kind`, `--tag`, `--status`, or `--active`) and `igi ctx` / `igi show` **before** broad codebase greps or full-file reads. An empty memory store is normal on first use: record useful context as the work progresses.
+1. Identify the active project root. Reuse an existing ancestor `.igi/` store. Never initialize the home directory, drive root, or an unrelated parent. Ask if the project root is ambiguous.
+2. If the project has no `.igi/`, run `igi init --quiet` in its root.
+3. Run `igi brief` (and `igi status` to see mapped coverage and active tags) before exploring. Query `igi search`, `igi get`, `igi context`, and `igi show` before broad codebase greps or full-file reads.
 
 ## While working
 
-- Before editing a file, contract, or task, run `igi ctx <relative-path-or-id>`.
-- Use `igi apply` to record tasks, file roles (with `meta.exports` and concise `body` summaries), contracts (`c:<kind>:<name>`), decisions, and knowledge explicitly so future sessions can answer questions from the graph instead of re-reading source files. Paths are relative to the project root, including when the shell is in a subdirectory.
-- Connect related items across the graph: use `touches`/`blocks` for tasks, `calls`/`handles`/`reads`/`writes`/`uses` for file/contract dependencies, `governs` for rules over files/contracts/tasks, and `relates` to link any two nodes (e.g., tasks to knowledge or decisions).
-- Use `add_tags` / `remove_tags` on `upsert` to tag nodes for follow-up or tracking (e.g. `needs-update`, `tech-debt`) without overwriting existing tags. Use `t:auto:<ref>` to create and link a task in one batch.
-- Record a failed debugging approach with an `attempt` operation when a nontrivial fix fails twice, and before a handoff. Keep its reason and outcome useful to the next session.
-- When corrected, record a knowledge node with `meta.is`, `meta.not`, and aliases, linked with `governs` to the relevant files, directories, contracts, or tasks.
-- Reverse decisions with `supersede` and a reason. Promote a durable debugging trap into a knowledge node with `warns` explicitly.
-- Treat `[PRIOR_CODE]` as evidence from a different file version. Keep the failed hypothesis; reassess it rather than silently treating it as current.
+- Before editing a file, contract, or task, run `igi context <path-or-id>`.
+- Record files (`--exports`, `--lines`, `--body`), contracts, decisions, knowledge, and tasks with `igi create`, `igi set`, `igi tag`, and `igi relate` — or use `igi batch` (NDJSON stdin) when applying multiple updates atomically in one call.
+- Connect related items across all node kinds with `igi relate` (`touches`, `blocks`, `governs`, `warns`, `calls`, `handles`, `reads`, `writes`, `uses`, `relates`). Use `igi tag <id> +tag -tag` to track items for follow-up.
+- Record a failed debugging approach with `igi attempt` when a nontrivial fix fails twice or before handoff.
+- When corrected, record a knowledge node with `--is`, `--not`, and `--alias`, linked with `governs`.
+- Reverse decisions with `igi replace <old> <new> --reason "..."`. Promote durable traps with `igi relate <k-id> <file> --rel warns`.
+- Treat `[PRIOR_CODE]` as evidence from an older file version; reassess it rather than ignoring it.
 
 ## Finish
 
-Run `igi check --git`, reconcile relevant changes through one `igi apply` batch,
-and repeat the audit until clean. Use `verify` to acknowledge current file evidence
-when the role has not changed. Preserve `.igi/ledger.jsonl`; its SQLite cache is disposable.
+Run `igi check --git`, reconcile changes (using `igi batch` or direct commands),
+and repeat until clean. Use `igi verify` when a file's role has not changed.
+Preserve `.igi/ledger.jsonl`; `.igi/cache.db` is disposable.
 
-See [commands and examples](references/cli.md). Persistent agent instructions are
-optional and are added or removed by `igi setup`, never by `igi init`.
+See [CLI reference](references/cli.md) or run `igi <command> --help`.
