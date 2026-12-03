@@ -10,25 +10,27 @@ import (
 )
 
 type Operation struct {
-	Op       string         `json:"op"`
-	ID       string         `json:"id"`
-	Title    *string        `json:"title"`
-	Body     *string        `json:"body"`
-	Status   *string        `json:"status"`
-	Priority *int           `json:"priority"`
-	Pinned   *bool          `json:"pinned"`
-	Meta     map[string]any `json:"meta"`
-	Tags     *[]string      `json:"tags"`
-	Replaces string         `json:"replaces"`
-	Reason   string         `json:"reason"`
-	Task     string         `json:"task"`
-	Tried    string         `json:"tried"`
-	Outcome  string         `json:"outcome"`
-	File     string         `json:"file"`
-	Src      string         `json:"src"`
-	Dst      string         `json:"dst"`
-	Rel      string         `json:"rel"`
-	IDs      []string       `json:"ids"`
+	Op         string         `json:"op"`
+	ID         string         `json:"id"`
+	Title      *string        `json:"title"`
+	Body       *string        `json:"body"`
+	Status     *string        `json:"status"`
+	Priority   *int           `json:"priority"`
+	Pinned     *bool          `json:"pinned"`
+	Meta       map[string]any `json:"meta"`
+	Tags       *[]string      `json:"tags"`
+	AddTags    []string       `json:"add_tags"`
+	RemoveTags []string       `json:"remove_tags"`
+	Replaces   string         `json:"replaces"`
+	Reason     string         `json:"reason"`
+	Task       string         `json:"task"`
+	Tried      string         `json:"tried"`
+	Outcome    string         `json:"outcome"`
+	File       string         `json:"file"`
+	Src        string         `json:"src"`
+	Dst        string         `json:"dst"`
+	Rel        string         `json:"rel"`
+	IDs        []string       `json:"ids"`
 }
 
 type batchError struct {
@@ -40,18 +42,38 @@ func (e *batchError) Error() string { return fmt.Sprintf("line %d: %v", e.Line, 
 func (e *batchError) Unwrap() error { return e.Err }
 
 var operationFields = map[string]string{
-	"upsert":    "op id title body status priority pinned meta tags",
+	"upsert":    "op id title body status priority pinned meta tags add_tags remove_tags",
 	"supersede": "op id replaces reason title body pinned meta tags",
 	"attempt":   "op task tried outcome file",
 	"edge":      "op src dst rel", "unedge": "op src dst rel",
 	"verify": "op ids", "archive": "op ids", "delete": "op ids",
 }
 
+func resolveRef(id string, refs map[string]string) (string, error) {
+	if strings.HasPrefix(id, "t:auto:") {
+		resolved, ok := refs[id]
+		if !ok {
+			return "", fmt.Errorf("unknown batch reference %q", id)
+		}
+		return resolved, nil
+	}
+	return id, nil
+}
+
 func (s *Store) apply(b []byte) ([]string, error) {
+	if len(b) > maxBatchBytes {
+		return nil, &batchError{1, fmt.Errorf("batch exceeds %d bytes", maxBatchBytes)}
+	}
 	generated := []string{}
+	refs := map[string]string{}
+	opCount := 0
 	for line, text := range strings.Split(string(b), "\n") {
 		if strings.TrimSpace(text) == "" {
 			continue
+		}
+		opCount++
+		if opCount > maxBatchOps {
+			return nil, &batchError{line + 1, fmt.Errorf("batch exceeds limit of %d operations", maxBatchOps)}
 		}
 		var op Operation
 		if err := strictJSON([]byte(text), &op); err != nil {
@@ -68,13 +90,46 @@ func (s *Store) apply(b []byte) ([]string, error) {
 				return nil, &batchError{line + 1, fmt.Errorf("invalid field %q for %s", key, op.Op)}
 			}
 		}
-		if op.ID == "t:auto" && op.Op == "upsert" {
+		if op.Op == "upsert" && (op.ID == "t:auto" || strings.HasPrefix(op.ID, "t:auto:")) {
+			ref := op.ID
+			if ref != "t:auto" {
+				slug := strings.TrimPrefix(ref, "t:auto:")
+				if slug == "" || strings.ContainsAny(slug, " /\\:\x00\r\n\t") {
+					return nil, &batchError{line + 1, fmt.Errorf("invalid auto reference %q", ref)}
+				}
+				if _, exists := refs[ref]; exists {
+					return nil, &batchError{line + 1, fmt.Errorf("duplicate batch reference %q", ref)}
+				}
+			}
 			var err error
 			op.ID, err = autoID(s.Graph)
 			if err != nil {
 				return nil, err
 			}
+			if ref != "t:auto" {
+				refs[ref] = op.ID
+			}
 			generated = append(generated, op.ID)
+		} else if op.ID != "" {
+			var err error
+			if op.ID, err = resolveRef(op.ID, refs); err != nil {
+				return nil, &batchError{line + 1, err}
+			}
+		}
+		var err error
+		if op.Src, err = resolveRef(op.Src, refs); err != nil {
+			return nil, &batchError{line + 1, err}
+		}
+		if op.Dst, err = resolveRef(op.Dst, refs); err != nil {
+			return nil, &batchError{line + 1, err}
+		}
+		if op.Task, err = resolveRef(op.Task, refs); err != nil {
+			return nil, &batchError{line + 1, err}
+		}
+		for i, id := range op.IDs {
+			if op.IDs[i], err = resolveRef(id, refs); err != nil {
+				return nil, &batchError{line + 1, err}
+			}
 		}
 		if err := s.applyOne(op); err != nil {
 			return nil, &batchError{line + 1, err}
@@ -87,7 +142,7 @@ func (s *Store) stamp(n *Node) error {
 	if n.Kind != "file" || strings.HasSuffix(n.ID, "/") {
 		return nil
 	}
-	h, m, err := diskStamp(s.Root, n.ID[2:])
+	h, m, err := diskStampWithBase(s.Root, s.resolvedRoot, n.ID[2:])
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -138,6 +193,9 @@ func (s *Store) upsert(op Operation) (*Node, error) {
 		}
 		n.Priority = int(p)
 	}
+	if op.Tags != nil && (len(op.AddTags) > 0 || len(op.RemoveTags) > 0) {
+		return nil, fmt.Errorf("cannot combine tags with add_tags or remove_tags")
+	}
 	if op.Tags != nil {
 		n.Tags = []string{}
 		for _, tag := range *op.Tags {
@@ -149,6 +207,31 @@ func (s *Store) upsert(op Operation) (*Node, error) {
 			}
 		}
 		sort.Strings(n.Tags)
+	}
+	if len(op.AddTags) > 0 {
+		for _, tag := range op.AddTags {
+			if strings.TrimSpace(tag) == "" {
+				return nil, fmt.Errorf("add_tags must contain nonempty strings")
+			}
+			if !contains(n.Tags, tag) {
+				n.Tags = append(n.Tags, tag)
+			}
+		}
+		sort.Strings(n.Tags)
+	}
+	if len(op.RemoveTags) > 0 {
+		for _, tag := range op.RemoveTags {
+			if strings.TrimSpace(tag) == "" {
+				return nil, fmt.Errorf("remove_tags must contain nonempty strings")
+			}
+		}
+		kept := []string{}
+		for _, existing := range n.Tags {
+			if !contains(op.RemoveTags, existing) {
+				kept = append(kept, existing)
+			}
+		}
+		n.Tags = kept
 	}
 	if n.Kind == "file" {
 		if _, ok := n.Meta["is_dir"]; !ok {
@@ -199,6 +282,9 @@ func (s *Store) applyOne(op Operation) error {
 		if strings.TrimSpace(op.Reason) == "" || strings.ContainsAny(op.Reason, "\r\n") {
 			return fmt.Errorf("reason must be a nonempty single line")
 		}
+		if len(op.Reason) > maxReasonBytes {
+			return fmt.Errorf("reason exceeds %d bytes", maxReasonBytes)
+		}
 		if op.Meta == nil {
 			op.Meta = map[string]any{}
 		}
@@ -225,6 +311,12 @@ func (s *Store) applyOne(op Operation) error {
 		if strings.TrimSpace(op.Tried) == "" || strings.TrimSpace(op.Outcome) == "" {
 			return fmt.Errorf("attempt requires tried and outcome")
 		}
+		if len(op.Tried) > maxAttemptTriedBytes {
+			return fmt.Errorf("attempt tried exceeds %d bytes", maxAttemptTriedBytes)
+		}
+		if len(op.Outcome) > maxAttemptOutBytes {
+			return fmt.Errorf("attempt outcome exceeds %d bytes", maxAttemptOutBytes)
+		}
 		a := &Attempt{Task: id, Tried: op.Tried, Outcome: op.Outcome, CreatedAt: now(), ID: 1}
 		for id := range g.Attempts {
 			if id >= a.ID {
@@ -240,7 +332,7 @@ func (s *Store) applyOne(op Operation) error {
 				return fmt.Errorf("attempt file must be a file")
 			}
 			a.File = p
-			h, _, err := diskStamp(s.Root, p)
+			h, _, err := diskStampWithBase(s.Root, s.resolvedRoot, p)
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -263,6 +355,9 @@ func (s *Store) applyOne(op Operation) error {
 		key := edgeID(src, dst, op.Rel)
 		if op.Op == "unedge" {
 			delete(g.Edges, key)
+			if op.Rel == "warns" {
+				removeWarnCodeHash(g.Nodes[src], dst)
+			}
 			return nil
 		}
 		a, b := g.Nodes[src], g.Nodes[dst]
@@ -279,12 +374,13 @@ func (s *Store) applyOne(op Operation) error {
 			b.Status, b.UpdatedAt = "superseded", now()
 		}
 		if op.Rel == "warns" && b.Kind == "file" && !strings.HasSuffix(b.ID, "/") {
-			h, _, err := diskStamp(s.Root, b.ID[2:])
+			h, _, err := diskStampWithBase(s.Root, s.resolvedRoot, b.ID[2:])
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
 			if h != "" {
-				a.Meta["code_hash"], a.UpdatedAt = h, now()
+				setWarnCodeHash(a, b.ID, h)
+				a.UpdatedAt = now()
 			}
 		}
 		if g.Edges[key] == nil {
@@ -309,6 +405,9 @@ func (s *Store) applyOne(op Operation) error {
 				delete(g.Nodes, id)
 				for key, e := range g.Edges {
 					if e.Src == id || e.Dst == id {
+						if e.Dst == id && e.Rel == "warns" {
+							removeWarnCodeHash(g.Nodes[e.Src], id)
+						}
 						delete(g.Edges, key)
 					}
 				}
@@ -329,8 +428,18 @@ func (s *Store) applyOne(op Operation) error {
 					return fmt.Errorf("verify requires f: or k: IDs")
 				}
 				if n.Kind == "file" {
-					if _, err := diskPath(s.Root, n.ID[2:]); err != nil {
+					p, err := diskPathWithBase(s.Root, s.resolvedRoot, n.ID[2:])
+					if err != nil {
 						return err
+					}
+					if strings.HasSuffix(n.ID, "/") {
+						info, err := os.Stat(p)
+						if err != nil {
+							return err
+						}
+						if !info.IsDir() {
+							return fmt.Errorf("expected directory: %s", n.ID[2:])
+						}
 					}
 				}
 				if err := s.stamp(n); err != nil {
@@ -339,11 +448,11 @@ func (s *Store) applyOne(op Operation) error {
 				if n.Kind == "knowledge" {
 					for _, e := range g.sortedEdges() {
 						if e.Src == id && e.Rel == "warns" && strings.HasPrefix(e.Dst, "f:") && !strings.HasSuffix(e.Dst, "/") {
-							h, _, err := diskStamp(s.Root, e.Dst[2:])
+							h, _, err := diskStampWithBase(s.Root, s.resolvedRoot, e.Dst[2:])
 							if err != nil {
 								return err
 							}
-							n.Meta["code_hash"] = h
+							setWarnCodeHash(n, e.Dst, h)
 						}
 					}
 				}
@@ -365,12 +474,43 @@ func (s *Store) applyOne(op Operation) error {
 }
 
 func metaString(n *Node, key string) string { s, _ := n.Meta[key].(string); return s }
+func setWarnCodeHash(n *Node, dst, h string) {
+	if n.Meta == nil {
+		n.Meta = map[string]any{}
+	}
+	n.Meta["code_hash"] = h
+	hashes, ok := n.Meta["code_hashes"].(map[string]any)
+	if !ok {
+		hashes = map[string]any{}
+		n.Meta["code_hashes"] = hashes
+	}
+	hashes[dst] = h
+}
+func warnCodeHash(n *Node, dst string) string {
+	if hashes, ok := n.Meta["code_hashes"].(map[string]any); ok {
+		if h, ok := hashes[dst].(string); ok && h != "" {
+			return h
+		}
+	}
+	return metaString(n, "code_hash")
+}
+func removeWarnCodeHash(n *Node, dst string) {
+	if n == nil || n.Meta == nil {
+		return
+	}
+	if hashes, ok := n.Meta["code_hashes"].(map[string]any); ok {
+		delete(hashes, dst)
+		if len(hashes) == 0 {
+			delete(n.Meta, "code_hashes")
+		}
+	}
+}
 func validateRelation(a, b *Node, rel string) error {
 	valid := false
 	fileContract := func(n *Node) bool { return n.Kind == "file" || n.Kind == "contract" }
 	switch rel {
 	case "governs":
-		valid = (a.Kind == "knowledge" || a.Kind == "decision") && fileContract(b)
+		valid = (a.Kind == "knowledge" || a.Kind == "decision") && (fileContract(b) || b.Kind == "task")
 	case "warns":
 		valid = a.Kind == "knowledge" && fileContract(b)
 	case "supersedes":
@@ -379,6 +519,8 @@ func validateRelation(a, b *Node, rel string) error {
 		valid = a.Kind == "task" && b.Kind == "task"
 	case "touches":
 		valid = a.Kind == "task" && fileContract(b)
+	case "relates":
+		valid = a.ID != b.ID
 	default:
 		valid = fileContract(a) && fileContract(b)
 	}

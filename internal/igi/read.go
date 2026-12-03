@@ -98,20 +98,62 @@ func render(items []Item, budget int, asJSON bool) ([]byte, error) {
 	}
 }
 
+// graphIndex pre-indexes sorted edges and attempts once per read command so
+// brief, ctx, show, stats, and check all run in linear O(N + E + A) time.
+type graphIndex struct {
+	edges          []*Edge
+	adj            map[string][]*Edge
+	supersedes     map[string][]string
+	warnsSrc       map[string]bool
+	blockersByDst  map[string][]*Edge
+	attemptsByTask map[string][]*Attempt
+}
+
+func (g *Graph) index() *graphIndex {
+	idx := &graphIndex{
+		edges:          g.sortedEdges(),
+		adj:            make(map[string][]*Edge, len(g.Nodes)),
+		supersedes:     map[string][]string{},
+		warnsSrc:       map[string]bool{},
+		blockersByDst:  map[string][]*Edge{},
+		attemptsByTask: map[string][]*Attempt{},
+	}
+	for _, e := range idx.edges {
+		idx.adj[e.Src] = append(idx.adj[e.Src], e)
+		if e.Dst != e.Src {
+			idx.adj[e.Dst] = append(idx.adj[e.Dst], e)
+		}
+		switch e.Rel {
+		case "supersedes":
+			idx.supersedes[e.Src] = append(idx.supersedes[e.Src], e.Dst)
+		case "warns":
+			idx.warnsSrc[e.Src] = true
+		case "blocks":
+			idx.blockersByDst[e.Dst] = append(idx.blockersByDst[e.Dst], e)
+		}
+	}
+	for _, a := range g.sortedAttempts() {
+		idx.attemptsByTask[a.Task] = append(idx.attemptsByTask[a.Task], a)
+	}
+	return idx
+}
+
 func summary(n *Node) string { return fmt.Sprintf("%s [%s]: %s", n.ID, n.Status, n.Title) }
 func live(n *Node) bool {
 	return n.Status != "archived" && n.Status != "superseded" && n.Status != "done" && n.Status != "wontfix"
 }
-func (g *Graph) tombstones(n *Node) string {
+func (idx *graphIndex) tombstones(n *Node) string {
+	targets := idx.supersedes[n.ID]
+	if len(targets) == 0 {
+		return ""
+	}
 	var b strings.Builder
-	for _, e := range g.sortedEdges() {
-		if e.Src == n.ID && e.Rel == "supersedes" {
-			fmt.Fprintf(&b, "\n  supersedes %s: %s", e.Dst, metaString(n, "reason"))
-		}
+	for _, dst := range targets {
+		fmt.Fprintf(&b, "\n  supersedes %s: %s", dst, metaString(n, "reason"))
 	}
 	return b.String()
 }
-func nodeText(g *Graph, n *Node) string {
+func nodeText(idx *graphIndex, n *Node) string {
 	s := summary(n)
 	if n.Body != "" {
 		s += "\n" + n.Body
@@ -126,14 +168,28 @@ func nodeText(g *Graph, n *Node) string {
 				s += "\n  NOT: " + v
 			}
 		}
-		for _, e := range g.Edges {
-			if e.Src == n.ID && e.Rel == "warns" {
-				s = "[WARNING] " + s
-				break
-			}
+		if idx.warnsSrc[n.ID] {
+			s = "[WARNING] " + s
 		}
 	}
-	return s + g.tombstones(n)
+	if raw, ok := n.Meta["exports"].([]any); ok && len(raw) > 0 {
+		exports := make([]string, 0, len(raw))
+		for _, v := range raw {
+			if str, ok := v.(string); ok {
+				exports = append(exports, str)
+			}
+		}
+		if len(exports) > 0 {
+			s += "\n  exports: " + strings.Join(exports, ", ")
+		}
+	}
+	if v := metaString(n, "lines"); v != "" {
+		s += "\n  lines: " + v
+	}
+	if len(n.Tags) > 0 {
+		s += "\n  tags: " + strings.Join(n.Tags, ", ")
+	}
+	return s + idx.tombstones(n)
 }
 
 func (s *Store) fileBadge(n *Node) (string, error) {
@@ -141,7 +197,7 @@ func (s *Store) fileBadge(n *Node) (string, error) {
 		return "", nil
 	}
 	if strings.HasSuffix(n.ID, "/") {
-		p, err := diskPath(s.Root, n.ID[2:])
+		p, err := diskPathWithBase(s.Root, s.resolvedRoot, n.ID[2:])
 		if errors.Is(err, os.ErrNotExist) {
 			return "[MISSING]", nil
 		}
@@ -157,7 +213,7 @@ func (s *Store) fileBadge(n *Node) (string, error) {
 		}
 		return "", nil
 	}
-	h, _, err := diskStamp(s.Root, n.ID[2:])
+	h, _, err := diskStampWithBase(s.Root, s.resolvedRoot, n.ID[2:])
 	if errors.Is(err, os.ErrNotExist) {
 		return "[MISSING]", nil
 	}
@@ -173,7 +229,7 @@ func (s *Store) priorCode(file, codeHash string) (string, error) {
 	if file == "" || codeHash == "" {
 		return "", nil
 	}
-	h, _, err := diskStamp(s.Root, file)
+	h, _, err := diskStampWithBase(s.Root, s.resolvedRoot, file)
 	if errors.Is(err, os.ErrNotExist) {
 		return "[PRIOR_CODE]", nil
 	}
@@ -185,45 +241,47 @@ func (s *Store) priorCode(file, codeHash string) (string, error) {
 	}
 	return "", nil
 }
-func (s *Store) attemptsText(id string) (string, error) {
+func (s *Store) attemptsText(idx *graphIndex, id string) (string, error) {
+	list := idx.attemptsByTask[id]
+	if len(list) == 0 {
+		return "", nil
+	}
 	var b strings.Builder
-	for _, a := range s.Graph.sortedAttempts() {
-		if a.Task == id {
-			badge, err := s.priorCode(a.File, a.CodeHash)
-			if err != nil {
-				return "", err
-			}
-			fmt.Fprintf(&b, "\n  RULED OUT %s: %s => %s", badge, a.Tried, a.Outcome)
-			if a.File != "" {
-				fmt.Fprintf(&b, " (%s)", a.File)
-			}
+	for _, a := range list {
+		badge, err := s.priorCode(a.File, a.CodeHash)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, "\n  RULED OUT %s: %s => %s", badge, a.Tried, a.Outcome)
+		if a.File != "" {
+			fmt.Fprintf(&b, " (%s)", a.File)
 		}
 	}
 	return b.String(), nil
 }
-func (g *Graph) ready(n *Node) bool {
+func (g *Graph) ready(idx *graphIndex, n *Node) bool {
 	if n.Kind != "task" || n.Status != "open" {
 		return false
 	}
-	for _, e := range g.Edges {
-		if e.Rel == "blocks" && e.Dst == n.ID {
-			blocker := g.Nodes[e.Src]
-			if blocker == nil || (blocker.Status != "done" && blocker.Status != "wontfix") {
-				return false
-			}
+	for _, e := range idx.blockersByDst[n.ID] {
+		blocker := g.Nodes[e.Src]
+		if blocker == nil || (blocker.Status != "done" && blocker.Status != "wontfix") {
+			return false
 		}
 	}
 	return true
 }
 func (s *Store) brief() ([]Item, error) {
 	g := s.Graph
+	idx := g.index()
+	nodes := g.sortedNodes()
 	items := []Item{}
 	seen := map[string]bool{}
-	for _, n := range g.sortedNodes() {
+	for _, n := range nodes {
 		if n.Pinned && live(n) {
-			text := nodeText(g, n)
+			text := nodeText(idx, n)
 			if n.Kind == "task" {
-				a, err := s.attemptsText(n.ID)
+				a, err := s.attemptsText(idx, n.ID)
 				if err != nil {
 					return nil, err
 				}
@@ -234,7 +292,7 @@ func (s *Store) brief() ([]Item, error) {
 		}
 	}
 	tasks := []*Node{}
-	for _, n := range g.sortedNodes() {
+	for _, n := range nodes {
 		if n.Kind == "task" {
 			tasks = append(tasks, n)
 		}
@@ -247,25 +305,30 @@ func (s *Store) brief() ([]Item, error) {
 	})
 	for _, n := range tasks {
 		if n.Status == "in_progress" && !seen[n.ID] {
-			a, err := s.attemptsText(n.ID)
+			a, err := s.attemptsText(idx, n.ID)
 			if err != nil {
 				return nil, err
 			}
-			items = append(items, Item{Category: "in_progress", ID: n.ID, Text: nodeText(g, n) + a})
+			items = append(items, Item{Category: "in_progress", ID: n.ID, Text: nodeText(idx, n) + a})
 		}
 	}
 	for _, n := range tasks {
-		if g.ready(n) && !seen[n.ID] {
+		if g.ready(idx, n) && !seen[n.ID] {
 			items = append(items, Item{Category: "ready", ID: n.ID, Text: summary(n)})
 		}
 	}
-	// Unpinned reversals remain visible without displacing either task tier.
-	for _, n := range g.sortedNodes() {
-		if n.Kind == "decision" && n.Status == "active" && !seen[n.ID] && g.tombstones(n) != "" {
-			items = append(items, Item{Category: "decisions", ID: n.ID, Text: nodeText(g, n)})
+	for _, n := range tasks {
+		if n.Status == "blocked" && !seen[n.ID] {
+			items = append(items, Item{Category: "blocked", ID: n.ID, Text: summary(n)})
 		}
 	}
-	for _, n := range g.sortedNodes() {
+	// Unpinned reversals remain visible without displacing either task tier.
+	for _, n := range nodes {
+		if n.Kind == "decision" && n.Status == "active" && !seen[n.ID] && len(idx.supersedes[n.ID]) > 0 {
+			items = append(items, Item{Category: "decisions", ID: n.ID, Text: nodeText(idx, n)})
+		}
+	}
+	for _, n := range nodes {
 		if n.Kind == "file" && n.Status == "active" {
 			badge, err := s.fileBadge(n)
 			if err != nil {
@@ -287,9 +350,10 @@ func traversal(rel string) bool {
 }
 func (s *Store) context(target string, depth int) ([]Item, error) {
 	g := s.Graph
+	idx := g.index()
 	sections := [5][]Item{}
 	seen := map[string]bool{}
-	for _, e := range g.sortedEdges() {
+	for _, e := range idx.edges {
 		if (e.Rel != "governs" && e.Rel != "warns" && e.Rel != "touches") || !inherits(e.Dst, target) || (e.Rel == "touches" && e.Dst != target) {
 			continue
 		}
@@ -297,7 +361,7 @@ func (s *Store) context(target string, depth int) ([]Item, error) {
 		if n == nil || !live(n) {
 			continue
 		}
-		category, index, text := "governing", 2, nodeText(g, n)
+		category, index, text := "governing", 2, nodeText(idx, n)
 		if e.Rel == "touches" {
 			category, index = "tasks", 3
 		}
@@ -313,7 +377,7 @@ func (s *Store) context(target string, depth int) ([]Item, error) {
 			badge := ""
 			if strings.HasPrefix(file, "f:") && !strings.HasSuffix(file, "/") {
 				var err error
-				badge, err = s.priorCode(file[2:], metaString(n, "code_hash"))
+				badge, err = s.priorCode(file[2:], warnCodeHash(n, e.Dst))
 				if err != nil {
 					return nil, err
 				}
@@ -330,7 +394,7 @@ func (s *Store) context(target string, depth int) ([]Item, error) {
 		sections[index] = append(sections[index], Item{Category: category, ID: n.ID, Text: text})
 	}
 	if n := g.Nodes[target]; n != nil && n.Kind == "task" {
-		a, err := s.attemptsText(target)
+		a, err := s.attemptsText(idx, target)
 		if err != nil {
 			return nil, err
 		}
@@ -340,24 +404,41 @@ func (s *Store) context(target string, depth int) ([]Item, error) {
 	}
 	visited := map[string]bool{target: true}
 	frontier := []string{target}
+	via := map[string][]string{}
 	for hop := 0; hop <= depth && len(frontier) > 0; hop++ {
 		next := map[string]bool{}
 		for _, id := range frontier {
-			if n := g.Nodes[id]; n != nil {
+			n := g.Nodes[id]
+			if n != nil {
+				if hop > 0 && !live(n) {
+					continue
+				}
 				badge, err := s.fileBadge(n)
 				if err != nil {
 					return nil, err
 				}
-				text := nodeText(g, n)
+				text := nodeText(idx, n)
 				if badge != "" {
 					text = badge + " " + text
+				}
+				if hop > 0 && len(via[id]) > 0 {
+					text += "\n  via: " + strings.Join(via[id], ", ")
 				}
 				sections[4] = append(sections[4], Item{Category: "context", ID: id, Text: text})
 			} else if hop == 0 {
 				sections[4] = append(sections[4], Item{Category: "context", ID: id, Text: id + " [UNMAPPED]"})
 			}
-			for _, e := range g.sortedEdges() {
-				if !traversal(e.Rel) {
+			for _, e := range idx.adj[id] {
+				follow := traversal(e.Rel)
+				if !follow && n != nil {
+					switch n.Kind {
+					case "task":
+						follow = e.Rel == "touches" || e.Rel == "blocks"
+					case "knowledge", "decision":
+						follow = e.Src == id && (e.Rel == "governs" || e.Rel == "warns")
+					}
+				}
+				if !follow {
 					continue
 				}
 				other := ""
@@ -367,7 +448,14 @@ func (s *Store) context(target string, depth int) ([]Item, error) {
 					other = e.Src
 				}
 				if other != "" && !visited[other] {
+					if otherNode := g.Nodes[other]; otherNode != nil && !live(otherNode) {
+						continue
+					}
 					next[other] = true
+					link := fmt.Sprintf("%s -%s-> %s", e.Src, e.Rel, e.Dst)
+					if !contains(via[other], link) {
+						via[other] = append(via[other], link)
+					}
 				}
 			}
 		}
@@ -386,29 +474,31 @@ func (s *Store) context(target string, depth int) ([]Item, error) {
 }
 
 func (s *Store) show(ids []string) ([]Item, error) {
+	idx := s.Graph.index()
 	items := []Item{}
 	for _, id := range ids {
 		n := s.Graph.Nodes[id]
 		if n == nil {
 			return nil, fmt.Errorf("node not found: %s", id)
 		}
-		detail := &Detail{Node: n, Edges: []*Edge{}, Attempts: []*Attempt{}}
-		for _, e := range s.Graph.sortedEdges() {
-			if e.Src == id || e.Dst == id {
-				detail.Edges = append(detail.Edges, e)
-			}
+		edges := idx.adj[id]
+		if edges == nil {
+			edges = []*Edge{}
 		}
-		for _, a := range s.Graph.sortedAttempts() {
-			if a.Task == id {
-				detail.Attempts = append(detail.Attempts, a)
-			}
+		attempts := idx.attemptsByTask[id]
+		if attempts == nil {
+			attempts = []*Attempt{}
 		}
+		detail := &Detail{Node: n, Edges: edges, Attempts: attempts}
 		meta, _ := json.Marshal(n.Meta)
-		text := nodeText(s.Graph, n) + "\n  meta: " + string(meta) + "\n  tags: " + strings.Join(n.Tags, ", ")
+		text := nodeText(idx, n) + "\n  meta: " + string(meta)
+		if len(n.Tags) == 0 {
+			text += "\n  tags: "
+		}
 		for _, e := range detail.Edges {
 			text += fmt.Sprintf("\n  %s -%s-> %s", e.Src, e.Rel, e.Dst)
 		}
-		a, err := s.attemptsText(id)
+		a, err := s.attemptsText(idx, id)
 		if err != nil {
 			return nil, err
 		}
@@ -427,27 +517,46 @@ func ftsQuery(query string) string {
 	}
 	return strings.Join(quoted, " AND ")
 }
-func (s *Store) find(query, kind, tag string) ([]Item, error) {
+func (s *Store) find(query, kind, tag, status string, activeOnly bool) ([]Item, error) {
 	q := ftsQuery(query)
 	items := []Item{}
-	if q == "" && tag == "" {
+	if q == "" && kind == "" && tag == "" && status == "" && !activeOnly {
 		return items, nil
 	}
-	sqlText := "SELECT n.id FROM nodes n WHERE 1=1"
+	sqlText := "SELECT n.id FROM nodes n"
 	args := []any{}
 	if q != "" {
-		sqlText += " AND n.id IN (SELECT node_id FROM search_fts WHERE search_fts MATCH ?)"
+		sqlText += " JOIN search_fts ON search_fts.node_id = n.id WHERE search_fts MATCH ?"
 		args = append(args, q)
+	} else {
+		sqlText += " WHERE 1=1"
 	}
 	if kind != "" {
 		sqlText += " AND n.kind=?"
 		args = append(args, kind)
 	}
 	if tag != "" {
-		sqlText += " AND EXISTS(SELECT 1 FROM tags t WHERE t.node_id=n.id AND t.tag=?)"
-		args = append(args, tag)
+		for _, t := range strings.Split(tag, ",") {
+			t = strings.TrimSpace(t)
+			if t == "" {
+				continue
+			}
+			sqlText += " AND EXISTS(SELECT 1 FROM tags t WHERE t.node_id=n.id AND t.tag=?)"
+			args = append(args, t)
+		}
 	}
-	sqlText += " ORDER BY n.id"
+	if status != "" {
+		sqlText += " AND n.status=?"
+		args = append(args, status)
+	}
+	if activeOnly {
+		sqlText += " AND n.status NOT IN ('archived','superseded','done','wontfix')"
+	}
+	if q != "" {
+		sqlText += " ORDER BY bm25(search_fts), n.id"
+	} else {
+		sqlText += " ORDER BY n.id"
+	}
 	rows, err := s.DB.Query(sqlText, args...)
 	if err != nil {
 		return nil, err
@@ -463,6 +572,85 @@ func (s *Store) find(query, kind, tag string) ([]Item, error) {
 		}
 	}
 	return items, rows.Err()
+}
+
+func (s *Store) stats() ([]Item, error) {
+	g := s.Graph
+	idx := g.index()
+	byKind := map[string]map[string]int{}
+	tagCounts := map[string]int{}
+	readyCount, staleFiles, missingFiles := 0, 0, 0
+	for _, n := range g.sortedNodes() {
+		if byKind[n.Kind] == nil {
+			byKind[n.Kind] = map[string]int{}
+		}
+		byKind[n.Kind][n.Status]++
+		if g.ready(idx, n) {
+			readyCount++
+		}
+		if n.Kind == "file" && n.Status == "active" {
+			badge, err := s.fileBadge(n)
+			if err != nil {
+				return nil, err
+			}
+			if badge == "[STALE]" {
+				staleFiles++
+			} else if badge == "[MISSING]" {
+				missingFiles++
+			}
+		}
+		if live(n) {
+			for _, t := range n.Tags {
+				tagCounts[t]++
+			}
+		}
+	}
+	items := []Item{
+		{Category: "summary", Text: fmt.Sprintf("graph: %d nodes, %d edges, %d attempts", len(g.Nodes), len(g.Edges), len(g.Attempts))},
+	}
+	for _, kind := range []string{"file", "contract", "knowledge", "decision", "task"} {
+		counts := byKind[kind]
+		if len(counts) == 0 {
+			continue
+		}
+		statuses := make([]string, 0, len(counts))
+		for st := range counts {
+			statuses = append(statuses, st)
+		}
+		sort.Strings(statuses)
+		parts := make([]string, 0, len(statuses))
+		for _, st := range statuses {
+			parts = append(parts, fmt.Sprintf("%d %s", counts[st], st))
+		}
+		extra := ""
+		if kind == "task" && readyCount > 0 {
+			extra = fmt.Sprintf(" (%d ready)", readyCount)
+		}
+		if kind == "file" && (staleFiles > 0 || missingFiles > 0) {
+			alerts := []string{}
+			if staleFiles > 0 {
+				alerts = append(alerts, fmt.Sprintf("%d stale", staleFiles))
+			}
+			if missingFiles > 0 {
+				alerts = append(alerts, fmt.Sprintf("%d missing", missingFiles))
+			}
+			extra = " (" + strings.Join(alerts, ", ") + ")"
+		}
+		items = append(items, Item{Category: "kinds", ID: kind, Text: fmt.Sprintf("%s: %s%s", kind, strings.Join(parts, ", "), extra)})
+	}
+	if len(tagCounts) > 0 {
+		tags := make([]string, 0, len(tagCounts))
+		for t := range tagCounts {
+			tags = append(tags, t)
+		}
+		sort.Strings(tags)
+		parts := make([]string, 0, len(tags))
+		for _, t := range tags {
+			parts = append(parts, fmt.Sprintf("%s(%d)", t, tagCounts[t]))
+		}
+		items = append(items, Item{Category: "tags", Text: "tags: " + strings.Join(parts, ", ")})
+	}
+	return items, nil
 }
 
 func (s *Store) check(withGit bool) ([]Item, error) {
@@ -486,7 +674,7 @@ func (s *Store) check(withGit bool) ([]Item, error) {
 			continue
 		}
 		if e.Rel == "warns" && live(g.Nodes[e.Src]) && strings.HasPrefix(e.Dst, "f:") && !strings.HasSuffix(e.Dst, "/") {
-			badge, err := s.priorCode(e.Dst[2:], metaString(g.Nodes[e.Src], "code_hash"))
+			badge, err := s.priorCode(e.Dst[2:], warnCodeHash(g.Nodes[e.Src], e.Dst))
 			if err != nil {
 				return nil, err
 			}
@@ -496,6 +684,14 @@ func (s *Store) check(withGit bool) ([]Item, error) {
 		}
 	}
 	for _, a := range g.sortedAttempts() {
+		task := g.Nodes[a.Task]
+		if task == nil {
+			add(a.Task, fmt.Sprintf("[ORPHAN] attempt %d on missing task %s", a.ID, a.Task))
+			continue
+		}
+		if !live(task) {
+			continue
+		}
 		badge, err := s.priorCode(a.File, a.CodeHash)
 		if err != nil {
 			return nil, err
@@ -523,12 +719,15 @@ func (s *Store) check(withGit bool) ([]Item, error) {
 				if len(entry) < 4 {
 					continue
 				}
+				xy := entry[:2]
+				if strings.ContainsAny(xy, "RC") && i+1 < len(entries) {
+					i++
+				}
+				if xy[0] == 'D' || xy[1] == 'D' {
+					continue
+				}
 				p := strings.ReplaceAll(entry[3:], `\`, "/")
 				paths[p] = true
-				if strings.ContainsAny(entry[:2], "RC") && i+1 < len(entries) {
-					i++
-					paths[strings.ReplaceAll(entries[i], `\`, "/")] = true
-				}
 			}
 			ordered := []string{}
 			for p := range paths {

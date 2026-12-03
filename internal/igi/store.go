@@ -15,11 +15,13 @@ import (
 )
 
 type Store struct {
-	Root   string
-	Graph  *Graph
-	Ledger []byte
-	DB     *sql.DB
-	lock   *os.File
+	Root         string
+	resolvedRoot string
+	Graph        *Graph
+	Ledger       []byte
+	DB           *sql.DB
+	lock         *os.File
+	exclusive    bool
 }
 
 func strictJSON(b []byte, v any) error {
@@ -53,29 +55,45 @@ func findRoot(cwd string) (string, error) {
 	}
 }
 
-func openStore(root string) (*Store, error) {
-	return openStoreMode(root, false)
+func acquireLock(f *os.File, exclusive bool) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var err error
+		if exclusive {
+			err = tryLock(f)
+		} else {
+			err = tryLockShared(f)
+		}
+		if err == nil {
+			return nil
+		}
+		if !lockBusy(err) || time.Now().After(deadline) {
+			return fmt.Errorf("lock .igi: %w", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
-func openStoreMode(root string, create bool) (*Store, error) {
-	// ponytail: one project lock serializes reads and writes; use shared read
-	// locks only if concurrent read throughput becomes a measured constraint.
+
+func openStore(root string) (*Store, error) {
+	return openStoreMode(root, false, true)
+}
+func openStoreRead(root string) (*Store, error) {
+	return openStoreMode(root, false, false)
+}
+func openStoreMode(root string, create, exclusive bool) (*Store, error) {
 	f, err := os.OpenFile(filepath.Join(root, ".igi", ".lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		err = tryLock(f)
-		if err == nil {
-			break
-		}
-		if !lockBusy(err) || time.Now().After(deadline) {
-			f.Close()
-			return nil, fmt.Errorf("lock .igi: %w", err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	if err := acquireLock(f, exclusive); err != nil {
+		f.Close()
+		return nil, err
 	}
-	s := &Store{Root: root, lock: f}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		resolved = root
+	}
+	s := &Store{Root: root, resolvedRoot: resolved, lock: f, exclusive: exclusive}
 	s.Ledger, err = os.ReadFile(filepath.Join(root, ".igi", "ledger.jsonl"))
 	if create && errors.Is(err, os.ErrNotExist) {
 		err = atomicWrite(filepath.Join(root, ".igi", "ledger.jsonl"), []byte{}, 0644)
@@ -89,6 +107,31 @@ func openStoreMode(root string, create bool) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+func (s *Store) upgradeExclusive() error {
+	if s.exclusive {
+		return nil
+	}
+	if s.DB != nil {
+		s.DB.Close()
+		s.DB = nil
+	}
+	unlock(s.lock)
+	if err := acquireLock(s.lock, true); err != nil {
+		return err
+	}
+	s.exclusive = true
+	b, err := os.ReadFile(filepath.Join(s.Root, ".igi", "ledger.jsonl"))
+	if err != nil {
+		return err
+	}
+	g, err := decodeLedger(b)
+	if err != nil {
+		return err
+	}
+	s.Ledger = b
+	s.Graph = g
+	return nil
 }
 func (s *Store) Close() {
 	if s.DB != nil {
@@ -107,7 +150,7 @@ func (s *Store) commit() error {
 	if err != nil {
 		return err
 	}
-	if err := s.ensureCache(); err != nil {
+	if err := s.openDB(); err != nil {
 		return err
 	}
 	if err := s.rebuild(b); err != nil {
@@ -144,7 +187,15 @@ func atomicWrite(name string, b []byte, mode os.FileMode) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(f.Name(), name)
+	var renameErr error
+	for range 5 {
+		renameErr = os.Rename(f.Name(), name)
+		if renameErr == nil {
+			return nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return renameErr
 }
 
 const schema = `
@@ -154,24 +205,36 @@ CREATE TABLE edges(src_id TEXT NOT NULL,dst_id TEXT NOT NULL,rel TEXT NOT NULL,c
 CREATE INDEX idx_edges_dst ON edges(dst_id,rel);
 CREATE TABLE tags(node_id TEXT NOT NULL,tag TEXT NOT NULL,PRIMARY KEY(node_id,tag));
 CREATE INDEX idx_tags_tag ON tags(tag);
-CREATE TABLE attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,tried TEXT NOT NULL,outcome TEXT NOT NULL,file_path TEXT NOT NULL DEFAULT '',code_hash TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL);
+CREATE TABLE attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT NOT NULL,tried TEXT NOT NULL,outcome TEXT NOT NULL,file_path TEXT NOT NULL DEFAULT '',code_hash TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL);
 CREATE INDEX idx_attempts_task ON attempts(task_id);
 CREATE VIRTUAL TABLE search_fts USING fts5(node_id UNINDEXED,kind UNINDEXED,title,body,extra,tokenize='porter unicode61');
 `
 
 func (s *Store) connect() error {
-	db, err := sql.Open("sqlite", filepath.Join(s.Root, ".igi", "cache.db"))
+	dsn := filepath.Join(s.Root, ".igi", "cache.db") + "?_pragma=busy_timeout(5000)"
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return err
 	}
 	db.SetMaxOpenConns(1)
 	s.DB = db
-	_, err = db.Exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")
+	if s.exclusive {
+		_, err = db.Exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+	} else {
+		_, err = db.Exec("PRAGMA busy_timeout = 5000; PRAGMA query_only = ON;")
+	}
 	return err
 }
-func (s *Store) ensureCache() error {
+func (s *Store) openDB() error {
 	if s.DB != nil {
 		return nil
+	}
+	if !s.exclusive {
+		if _, statErr := os.Stat(filepath.Join(s.Root, ".igi", "cache.db")); errors.Is(statErr, os.ErrNotExist) {
+			if upErr := s.upgradeExclusive(); upErr != nil {
+				return upErr
+			}
+		}
 	}
 	err := s.connect()
 	if err != nil {
@@ -181,17 +244,45 @@ func (s *Store) ensureCache() error {
 		if !strings.Contains(err.Error(), "not a database") && !strings.Contains(err.Error(), "malformed") {
 			return err
 		}
-		if err := os.Remove(filepath.Join(s.Root, ".igi", "cache.db")); err != nil {
-			return err
+		if !s.exclusive {
+			if upErr := s.upgradeExclusive(); upErr != nil {
+				return upErr
+			}
+		}
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			p := filepath.Join(s.Root, ".igi", "cache.db"+suffix)
+			if rmErr := os.Remove(p); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				return rmErr
+			}
 		}
 		if err := s.connect(); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+func (s *Store) ensureCache() error {
+	if err := s.openDB(); err != nil {
+		return err
+	}
 	var sum string
-	err = s.DB.QueryRow("SELECT value FROM meta WHERE key='ledger_sha256'").Scan(&sum)
+	err := s.DB.QueryRow("SELECT value FROM meta WHERE key='ledger_sha256'").Scan(&sum)
 	if err == nil && sum == hash(s.Ledger) {
 		return nil
+	}
+	// Cache is missing or stale: upgrade to exclusive lock before rebuilding so
+	// concurrent readers never race on cache.db.
+	if !s.exclusive {
+		if err := s.upgradeExclusive(); err != nil {
+			return err
+		}
+		if err := s.openDB(); err != nil {
+			return err
+		}
+		err = s.DB.QueryRow("SELECT value FROM meta WHERE key='ledger_sha256'").Scan(&sum)
+		if err == nil && sum == hash(s.Ledger) {
+			return nil
+		}
 	}
 	current := s.Graph
 	s.Graph, err = decodeLedger(s.Ledger)
@@ -216,21 +307,52 @@ func (s *Store) rebuild(ledger []byte) error {
 	if err != nil {
 		return err
 	}
+	stmtNode, err := tx.Prepare("INSERT INTO nodes VALUES(?,?,?,?,?,?,?,?,?,?)")
+	if err != nil {
+		return err
+	}
+	defer stmtNode.Close()
+	stmtTag, err := tx.Prepare("INSERT INTO tags VALUES(?,?)")
+	if err != nil {
+		return err
+	}
+	defer stmtTag.Close()
+	stmtFTS, err := tx.Prepare("INSERT INTO search_fts VALUES(?,?,?,?,?)")
+	if err != nil {
+		return err
+	}
+	defer stmtFTS.Close()
+	stmtEdge, err := tx.Prepare("INSERT INTO edges VALUES(?,?,?,?)")
+	if err != nil {
+		return err
+	}
+	defer stmtEdge.Close()
+	stmtAttempt, err := tx.Prepare("INSERT INTO attempts VALUES(?,?,?,?,?,?,?)")
+	if err != nil {
+		return err
+	}
+	defer stmtAttempt.Close()
+
+	attemptsByTask := map[string][]*Attempt{}
+	sortedAttempts := s.Graph.sortedAttempts()
+	for _, a := range sortedAttempts {
+		attemptsByTask[a.Task] = append(attemptsByTask[a.Task], a)
+	}
 	for _, n := range s.Graph.sortedNodes() {
 		meta, err := json.Marshal(n.Meta)
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec("INSERT INTO nodes VALUES(?,?,?,?,?,?,?,?,?,?)", n.ID, n.Kind, n.Title, n.Body, n.Status, n.Priority, n.Pinned, string(meta), n.CreatedAt, n.UpdatedAt); err != nil {
+		if _, err = stmtNode.Exec(n.ID, n.Kind, n.Title, n.Body, n.Status, n.Priority, n.Pinned, string(meta), n.CreatedAt, n.UpdatedAt); err != nil {
 			return err
 		}
 		for _, tag := range n.Tags {
-			if _, err := tx.Exec("INSERT INTO tags VALUES(?,?)", n.ID, tag); err != nil {
+			if _, err := stmtTag.Exec(n.ID, tag); err != nil {
 				return err
 			}
 		}
-		extra := []string{strings.Join(n.Tags, " ")}
-		for _, key := range []string{"exports", "aliases", "is", "not"} {
+		extra := []string{n.ID, strings.Join(n.Tags, " ")}
+		for _, key := range []string{"exports", "aliases", "is", "not", "reason"} {
 			switch v := n.Meta[key].(type) {
 			case string:
 				extra = append(extra, v)
@@ -240,17 +362,20 @@ func (s *Store) rebuild(ledger []byte) error {
 				}
 			}
 		}
-		if _, err := tx.Exec("INSERT INTO search_fts VALUES(?,?,?,?,?)", n.ID, n.Kind, n.Title, n.Body, strings.Join(extra, " ")); err != nil {
+		for _, a := range attemptsByTask[n.ID] {
+			extra = append(extra, a.Tried, a.Outcome)
+		}
+		if _, err := stmtFTS.Exec(n.ID, n.Kind, n.Title, n.Body, strings.Join(extra, " ")); err != nil {
 			return err
 		}
 	}
 	for _, e := range s.Graph.sortedEdges() {
-		if _, err := tx.Exec("INSERT INTO edges VALUES(?,?,?,?)", e.Src, e.Dst, e.Rel, e.CreatedAt); err != nil {
+		if _, err := stmtEdge.Exec(e.Src, e.Dst, e.Rel, e.CreatedAt); err != nil {
 			return err
 		}
 	}
-	for _, a := range s.Graph.sortedAttempts() {
-		if _, err := tx.Exec("INSERT INTO attempts VALUES(?,?,?,?,?,?,?)", a.ID, a.Task, a.Tried, a.Outcome, a.File, a.CodeHash, a.CreatedAt); err != nil {
+	for _, a := range sortedAttempts {
+		if _, err := stmtAttempt.Exec(a.ID, a.Task, a.Tried, a.Outcome, a.File, a.CodeHash, a.CreatedAt); err != nil {
 			return err
 		}
 	}

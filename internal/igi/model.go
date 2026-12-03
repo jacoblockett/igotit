@@ -73,6 +73,25 @@ func hash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[
 
 var kinds = map[byte]string{'k': "knowledge", 'd': "decision", 't': "task", 'f': "file", 'c': "contract"}
 
+// Guardrails preventing runaway agent writes from bloating canonical memory.
+const (
+	maxIDBytes           = 256
+	maxTitleBytes        = 1024
+	maxBodyBytes         = 8192
+	maxReasonBytes       = 512
+	maxClarifyBytes      = 512
+	maxLinesBytes        = 64
+	maxTagCount          = 20
+	maxTagBytes          = 64
+	maxAliasCount        = 32
+	maxExportCount       = 128
+	maxListItemBytes     = 128
+	maxAttemptTriedBytes = 512
+	maxAttemptOutBytes   = 1024
+	maxBatchBytes        = 4 << 20
+	maxBatchOps          = 2000
+)
+
 func normalizePath(s string) (string, error) {
 	s = strings.ReplaceAll(s, `\`, "/")
 	if s == "" || strings.HasPrefix(s, "/") || strings.ContainsAny(s, ":\x00\r\n") {
@@ -128,8 +147,28 @@ func validateNode(n *Node) error {
 	if id != n.ID || n.Kind != kinds[n.ID[0]] {
 		return fmt.Errorf("noncanonical ID or kind for %s", n.ID)
 	}
+	if len(n.ID) > maxIDBytes {
+		return fmt.Errorf("id exceeds %d bytes", maxIDBytes)
+	}
 	if strings.TrimSpace(n.Title) == "" || strings.ContainsAny(n.Title, "\r\n") {
 		return fmt.Errorf("title must be nonempty and one line")
+	}
+	if len(n.Title) > maxTitleBytes {
+		return fmt.Errorf("title exceeds %d bytes", maxTitleBytes)
+	}
+	if len(n.Body) > maxBodyBytes {
+		return fmt.Errorf("body exceeds %d bytes", maxBodyBytes)
+	}
+	if len(n.Tags) > maxTagCount {
+		return fmt.Errorf("tags exceed limit of %d per node", maxTagCount)
+	}
+	for _, tag := range n.Tags {
+		if strings.TrimSpace(tag) == "" || strings.ContainsAny(tag, "\x00\r\n\t,") {
+			return fmt.Errorf("invalid tag %q", tag)
+		}
+		if len(tag) > maxTagBytes {
+			return fmt.Errorf("tag %q exceeds %d bytes", tag, maxTagBytes)
+		}
 	}
 	valid := "active archived"
 	if n.Kind == "decision" {
@@ -151,9 +190,20 @@ func validateNode(n *Node) error {
 			if !ok {
 				return fmt.Errorf("meta.%s must be an array of strings", key)
 			}
+			limit := maxAliasCount
+			if key == "exports" {
+				limit = maxExportCount
+			}
+			if len(a) > limit {
+				return fmt.Errorf("meta.%s exceeds limit of %d items", key, limit)
+			}
 			for _, v := range a {
-				if _, ok := v.(string); !ok {
+				s, ok := v.(string)
+				if !ok {
 					return fmt.Errorf("meta.%s must contain strings", key)
+				}
+				if len(s) > maxListItemBytes {
+					return fmt.Errorf("meta.%s item exceeds %d bytes", key, maxListItemBytes)
 				}
 			}
 		case "is_dir":
@@ -168,9 +218,47 @@ func validateNode(n *Node) error {
 			if v, ok := integer(value); !ok || v < 0 || v > 3 {
 				return fmt.Errorf("meta.priority must be 0..3")
 			}
-		case "is", "not", "code_hash", "reason", "sha256", "contract_kind":
-			if _, ok := value.(string); !ok {
+		case "is", "not":
+			s, ok := value.(string)
+			if !ok {
 				return fmt.Errorf("meta.%s must be a string", key)
+			}
+			if len(s) > maxClarifyBytes {
+				return fmt.Errorf("meta.%s exceeds %d bytes", key, maxClarifyBytes)
+			}
+		case "reason":
+			s, ok := value.(string)
+			if !ok {
+				return fmt.Errorf("meta.reason must be a string")
+			}
+			if len(s) > maxReasonBytes {
+				return fmt.Errorf("meta.reason exceeds %d bytes", maxReasonBytes)
+			}
+		case "lines":
+			s, ok := value.(string)
+			if !ok {
+				return fmt.Errorf("meta.lines must be a string")
+			}
+			if strings.ContainsAny(s, "\r\n") || len(s) > maxLinesBytes {
+				return fmt.Errorf("meta.lines must be single line and at most %d bytes", maxLinesBytes)
+			}
+		case "code_hash", "sha256", "contract_kind":
+			s, ok := value.(string)
+			if !ok {
+				return fmt.Errorf("meta.%s must be a string", key)
+			}
+			if len(s) > maxListItemBytes {
+				return fmt.Errorf("meta.%s exceeds %d bytes", key, maxListItemBytes)
+			}
+		case "code_hashes":
+			m, ok := value.(map[string]any)
+			if !ok {
+				return fmt.Errorf("meta.code_hashes must be an object of strings")
+			}
+			for _, v := range m {
+				if _, ok := v.(string); !ok {
+					return fmt.Errorf("meta.code_hashes must contain strings")
+				}
 			}
 		default:
 			return fmt.Errorf("unknown meta key %q", key)
@@ -326,27 +414,40 @@ func autoID(g *Graph) (string, error) {
 
 // Resolve symlinks as well as lexical paths before reading disk evidence.
 func diskPath(root, rel string) (string, error) {
+	base, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	return diskPathWithBase(root, base, rel)
+}
+func diskPathWithBase(root, resolvedBase, rel string) (string, error) {
 	p, err := normalizePath(rel)
 	if err != nil {
 		return "", err
 	}
 	full := filepath.Join(root, filepath.FromSlash(p))
+	if _, err := os.Lstat(full); err != nil {
+		return "", err
+	}
 	resolved, err := filepath.EvalSymlinks(full)
 	if err != nil {
 		return "", err
 	}
-	base, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", err
-	}
-	r, err := filepath.Rel(base, resolved)
+	r, err := filepath.Rel(resolvedBase, resolved)
 	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("path escapes project through symlink: %s", rel)
 	}
 	return resolved, nil
 }
 func diskStamp(root, rel string) (string, int64, error) {
-	p, err := diskPath(root, rel)
+	base, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", 0, err
+	}
+	return diskStampWithBase(root, base, rel)
+}
+func diskStampWithBase(root, resolvedBase, rel string) (string, int64, error) {
+	p, err := diskPathWithBase(root, resolvedBase, rel)
 	if err != nil {
 		return "", 0, err
 	}

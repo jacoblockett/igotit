@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -18,8 +19,9 @@ Usage: igi <command> [arguments] [flags]
   init                                      initialize project memory
   brief  [--budget 1000] [--json]
   ctx    <ID-or-relative-path> [--depth 2] [--budget 1500] [--json]
-  find   <query> [--kind KIND] [--tag TAG] [--budget 800] [--json]
-  show   <id...> [--budget 1500] [--json]
+  find   [query] [--kind KIND] [--tag TAG[,TAG...]] [--status STATUS] [--active] [--budget 800] [--json]
+  show   <id-or-path...> [--budget 1500] [--json]
+  stats  [--json]
   apply  [--file PATH] [--dry-run] [--json]   (otherwise reads NDJSON stdin)
   check  [--git] [--warn] [--json]
 
@@ -40,14 +42,14 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		return 0
 	}
 	command := args[0]
-	if !contains(strings.Fields("init brief ctx find show apply check"), command) {
+	if !contains(strings.Fields("init brief ctx find show stats apply check"), command) {
 		return inputError(fmt.Errorf("unknown command %q", command))
 	}
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	asJSON, dryRun, withGit, warn := false, false, false, false
+	asJSON, dryRun, withGit, warn, activeOnly := false, false, false, false, false
 	budget, depth := 1500, 2
-	file, kind, tag := "", "", ""
+	file, kind, tag, status := "", "", "", ""
 	if command != "init" {
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
 	}
@@ -61,6 +63,8 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		fs.IntVar(&budget, "budget", 800, "maximum output tokens")
 		fs.StringVar(&kind, "kind", "", "node kind")
 		fs.StringVar(&tag, "tag", "", "exact tag")
+		fs.StringVar(&status, "status", "", "exact status")
+		fs.BoolVar(&activeOnly, "active", false, "exclude archived, superseded, done, and wontfix nodes")
 	case "show":
 		fs.IntVar(&budget, "budget", 1500, "maximum output tokens")
 	case "apply":
@@ -81,21 +85,27 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 	if budget <= 0 || budget > int(^uint(0)>>1)/4 || depth < 0 {
 		return inputError(fmt.Errorf("budget must be positive and depth nonnegative"))
 	}
-	if (command == "ctx" || command == "find") && len(positionals) != 1 || command == "show" && len(positionals) == 0 || contains([]string{"init", "brief", "apply", "check"}, command) && len(positionals) != 0 {
+	if command == "ctx" && len(positionals) != 1 || command == "find" && len(positionals) > 1 || command == "show" && len(positionals) == 0 || contains([]string{"init", "brief", "stats", "apply", "check"}, command) && len(positionals) != 0 {
 		return inputError(fmt.Errorf("invalid arguments for %s; use igi --help", command))
 	}
 	if kind != "" && !contains(strings.Fields("knowledge decision task file contract"), kind) {
 		return inputError(fmt.Errorf("unknown kind %q", kind))
 	}
+	if status != "" && !contains(strings.Fields("active archived superseded open in_progress blocked done wontfix"), status) {
+		return inputError(fmt.Errorf("unknown status %q", status))
+	}
 	if command == "ctx" || command == "show" {
 		for i, p := range positionals {
-			positionals[i], err = normalizeID(p, command == "ctx")
+			positionals[i], err = normalizeID(p, true)
 			if err != nil {
 				return inputError(err)
 			}
 		}
 	}
 	if command == "init" {
+		if err := validateInitDir(cwd); err != nil {
+			return inputError(err)
+		}
 		if err := initialize(cwd); err != nil {
 			return runtimeError(err)
 		}
@@ -106,7 +116,12 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 	if err != nil {
 		return runtimeError(err)
 	}
-	s, err := openStore(root)
+	var s *Store
+	if command == "apply" {
+		s, err = openStore(root)
+	} else {
+		s, err = openStoreRead(root)
+	}
 	if err != nil {
 		return runtimeError(err)
 	}
@@ -117,9 +132,14 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 			if !filepath.IsAbs(file) {
 				file = filepath.Join(cwd, file)
 			}
-			b, err = os.ReadFile(file)
+			f, openErr := os.Open(file)
+			if openErr != nil {
+				return runtimeError(openErr)
+			}
+			b, err = io.ReadAll(io.LimitReader(f, maxBatchBytes+1))
+			f.Close()
 		} else {
-			b, err = io.ReadAll(in)
+			b, err = io.ReadAll(io.LimitReader(in, maxBatchBytes+1))
 		}
 		if err != nil {
 			return runtimeError(err)
@@ -178,9 +198,15 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 	case "ctx":
 		items, err = s.context(positionals[0], depth)
 	case "find":
-		items, err = s.find(positionals[0], kind, tag)
+		query := ""
+		if len(positionals) == 1 {
+			query = positionals[0]
+		}
+		items, err = s.find(query, kind, tag, status, activeOnly)
 	case "show":
 		items, err = s.show(positionals)
+	case "stats":
+		items, err = s.stats()
 	case "check":
 		items, err = s.check(withGit)
 	}
@@ -193,6 +219,8 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if len(items) == 0 && !asJSON {
 			b = []byte("OK\n")
 		}
+	} else if command == "stats" {
+		b = encodeReport(items, []Omission{}, asJSON)
 	} else {
 		b, err = render(items, budget, asJSON)
 		if err != nil {
@@ -245,6 +273,47 @@ func parseFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 	return pos, nil
 }
 
+func samePath(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+func validateInitDir(cwd string) error {
+	root, err := filepath.Abs(cwd)
+	if err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	if filepath.Dir(root) == root {
+		return fmt.Errorf("refusing to initialize .igi in filesystem root %s", root)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if resolvedHome, err := filepath.EvalSymlinks(home); err == nil {
+			home = resolvedHome
+		}
+		if samePath(root, home) {
+			return fmt.Errorf("refusing to initialize .igi in home directory %s", root)
+		}
+	}
+	if info, err := os.Stat(filepath.Join(root, ".igi")); err == nil && info.IsDir() {
+		return nil
+	}
+	for parent := filepath.Dir(root); ; parent = filepath.Dir(parent) {
+		if info, err := os.Stat(filepath.Join(parent, ".igi")); err == nil && info.IsDir() {
+			return fmt.Errorf("ancestor directory already has .igi: %s", parent)
+		}
+		next := filepath.Dir(parent)
+		if next == parent {
+			break
+		}
+	}
+	return nil
+}
+
 func initialize(cwd string) error {
 	root, err := filepath.Abs(cwd)
 	if err != nil {
@@ -253,7 +322,7 @@ func initialize(cwd string) error {
 	if err := os.MkdirAll(filepath.Join(root, ".igi"), 0755); err != nil {
 		return err
 	}
-	s, err := openStoreMode(root, true)
+	s, err := openStoreMode(root, true, true)
 	if err != nil {
 		return err
 	}
