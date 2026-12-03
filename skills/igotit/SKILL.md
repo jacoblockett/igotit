@@ -38,4 +38,4 @@ and repeat the audit until clean. Use `verify` to acknowledge current file evide
 when the role has not changed. Preserve `.igi/ledger.jsonl`; its SQLite cache is disposable.
 
 See [commands and examples](references/cli.md). Persistent agent instructions are
-optional and are added or removed by the separate installer, never by the engine.
+optional and are added or removed by `igi setup`, never by `igi init`.

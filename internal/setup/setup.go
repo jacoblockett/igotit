@@ -10,19 +10,66 @@ import (
 	"errors"
 	"fmt"
 	"igotit/internal/buildinfo"
+	"igotit/skills"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 )
 
-const start = "<!-- igi:start -->"
-const end = "<!-- igi:end -->"
+const start = "<!-- igotit:start -->"
+const end = "<!-- igotit:end -->"
+const legacyStart = "<!-- igi:start -->"
+const legacyEnd = "<!-- igi:end -->"
 
 var Agents = []string{"codex", "claude-code", "cursor", "opencode", "gemini-cli", "antigravity"}
+
+// EmbeddedSkillFiles loads the canonical skills/igotit/ files compiled into igi.
+func EmbeddedSkillFiles() (map[string][]byte, error) {
+	files := map[string][]byte{}
+	err := fs.WalkDir(skills.FS, "igotit", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := skills.FS.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		files["skills/"+p] = b
+		return nil
+	})
+	return files, err
+}
+
+// DetectAgents returns the subset of supported agents detected on this machine.
+func DetectAgents(c Config) []string {
+	hasCmd := func(name string) bool {
+		if c.IgnoreEnvironment {
+			return false
+		}
+		_, err := exec.LookPath(name)
+		return err == nil
+	}
+	detected := []string{}
+	checks := map[string]bool{
+		"codex":       exists(c.codexRoot()) || exists(filepath.Join(c.Home, ".agents")) || hasCmd("codex"),
+		"claude-code": exists(c.claudeRoot()) || hasCmd("claude"),
+		"cursor":      exists(filepath.Join(c.Home, ".cursor")) || hasCmd("cursor"),
+		"opencode":    exists(filepath.Join(c.configRoot(), "opencode")) || hasCmd("opencode"),
+		"gemini-cli":  exists(filepath.Join(c.Home, ".gemini", "settings.json")) || hasCmd("gemini"),
+		"antigravity": exists(filepath.Join(c.Home, ".gemini", "config")) || exists(filepath.Join(c.Home, ".gemini", "antigravity")),
+	}
+	for _, a := range Agents {
+		if checks[a] {
+			detected = append(detected, a)
+		}
+	}
+	return detected
+}
 
 type Config struct {
 	Home, Data, Bin, Package, Project, Scope, Instructions, OS string
@@ -106,12 +153,12 @@ func Defaults(home, pkg string) (Config, error) {
 		return Config{}, err
 	}
 	c := Config{Home: home, Package: pkg, Scope: "user", Instructions: "none", OS: runtime.GOOS, IgnoreEnvironment: custom}
-	c.Data = filepath.Join(home, ".local", "share", "igi")
+	c.Data = filepath.Join(home, ".local", "share", "igotit")
 	c.Bin = filepath.Join(home, ".local", "bin")
 	if c.OS == "windows" {
 		local := c.envPath("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
-		c.Data = filepath.Join(local, "igi")
-		c.Bin = filepath.Join(local, "Programs", "igi", "bin")
+		c.Data = filepath.Join(local, "igotit")
+		c.Bin = filepath.Join(local, "Programs", "igotit", "bin")
 	}
 	return c, nil
 }
@@ -382,14 +429,17 @@ func rollback(ch change) error {
 
 func blockRange(b []byte) (int, int, error) {
 	s := string(b)
-	a, z := strings.Index(s, start), strings.Index(s, end)
-	if a < 0 && z < 0 {
-		return -1, -1, nil
+	for _, pair := range [][2]string{{start, end}, {legacyStart, legacyEnd}} {
+		a, z := strings.Index(s, pair[0]), strings.Index(s, pair[1])
+		if a < 0 && z < 0 {
+			continue
+		}
+		if a < 0 || z < a || strings.Count(s, pair[0]) != 1 || strings.Count(s, pair[1]) != 1 {
+			return 0, 0, fmt.Errorf("malformed or duplicate igotit instruction markers")
+		}
+		return a, z + len(pair[1]), nil
 	}
-	if a < 0 || z < a || strings.Count(s, start) != 1 || strings.Count(s, end) != 1 {
-		return 0, 0, fmt.Errorf("malformed or duplicate igi instruction markers")
-	}
-	return a, z + len(end), nil
+	return -1, -1, nil
 }
 
 func addInstructions(before []byte, prefix, body string, entry Entry, owned bool) ([]byte, Entry, error) {
@@ -588,13 +638,15 @@ func Plan(c Config, action string, s State, files map[string][]byte, out io.Writ
 		if c.OS == "windows" {
 			binary += ".exe"
 		}
-		data := files[binary]
-		if len(data) == 0 {
-			return nil, s, fmt.Errorf("release package missing %s for this platform", binary)
-		}
 		name := filepath.Join(c.Bin, binary)
-		if err := planOwned(t, &s, name, data, "engine", "user", "", nil, 0755); err != nil {
-			return nil, s, err
+		data := files[binary]
+		if len(data) > 0 {
+			if err := planOwned(t, &s, name, data, "engine", "user", "", nil, 0755); err != nil {
+				return nil, s, err
+			}
+		} else if existing, present, err := readFile(name); err == nil && present {
+			// Engine already installed in c.Bin (e.g. by the web installer); record ownership.
+			s.Entries[name] = Entry{Kind: "engine", Scope: "user", Hash: digest(existing)}
 		}
 		keys := []string{}
 		for rel := range files {
@@ -636,7 +688,7 @@ func Plan(c Config, action string, s State, files map[string][]byte, out io.Writ
 					names = append(names, ".bash_profile")
 				}
 			}
-			block := "\n# >>> igi PATH >>>\nexport PATH=" + shellQuote(c.Bin) + ":\"$PATH\"\n# <<< igi PATH <<<\n"
+			block := "\n# >>> igotit PATH >>>\nexport PATH=" + shellQuote(c.Bin) + ":\"$PATH\"\n# <<< igotit PATH <<<\n"
 			for i, name := range names {
 				profile := filepath.Join(c.Home, name)
 				if err := planPath(t, &s, profile, block, i == 0); err != nil {
@@ -858,7 +910,8 @@ func planPath(t *transaction, s *State, name, block string, primary bool) error 
 	if err != nil {
 		return err
 	}
-	if strings.Contains(string(before), "# >>> igi PATH >>>") || strings.Contains(string(before), "# <<< igi PATH <<<") {
+	if strings.Contains(string(before), "# >>> igotit PATH >>>") || strings.Contains(string(before), "# <<< igotit PATH <<<") ||
+		strings.Contains(string(before), "# >>> igi PATH >>>") || strings.Contains(string(before), "# <<< igi PATH <<<") {
 		owned := s.Path == name && s.PathHash == digest([]byte(block)) || s.Entries[name].Kind == "path" && s.Entries[name].Hash == digest([]byte(block))
 		if !owned || bytes.Count(before, []byte(block)) != 1 {
 			return fmt.Errorf("preserving unowned or modified PATH block: %s", name)
@@ -883,17 +936,22 @@ func planRemovePath(t *transaction, name, sum string, created bool) error {
 	if err != nil || !present {
 		return err
 	}
-	a := bytes.Index(b, []byte("\n# >>> igi PATH >>>\n"))
+	a := bytes.Index(b, []byte("\n# >>> igotit PATH >>>\n"))
+	endMarker := []byte("# <<< igotit PATH <<<\n")
+	if a < 0 {
+		a = bytes.Index(b, []byte("\n# >>> igi PATH >>>\n"))
+		endMarker = []byte("# <<< igi PATH <<<\n")
+	}
 	if a < 0 {
 		return nil
 	}
-	tail := bytes.Index(b[a:], []byte("# <<< igi PATH <<<\n"))
+	tail := bytes.Index(b[a:], endMarker)
 	if tail < 0 {
-		return fmt.Errorf("malformed igi PATH block: %s", name)
+		return fmt.Errorf("malformed igotit PATH block: %s", name)
 	}
-	z := a + tail + len("# <<< igi PATH <<<\n")
+	z := a + tail + len(endMarker)
 	if digest(b[a:z]) != sum {
-		return fmt.Errorf("preserving modified igi PATH block: %s", name)
+		return fmt.Errorf("preserving modified igotit PATH block: %s", name)
 	}
 	after := append(append([]byte{}, b[:a]...), b[z:]...)
 	if created && len(bytes.TrimSpace(after)) == 0 {

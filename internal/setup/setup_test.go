@@ -550,10 +550,10 @@ func TestUnixProfileRoundTrip(t *testing.T) {
 		}
 		s = next
 	}
-	if strings.Count(get(t, filepath.Join(c.Home, ".profile")), "# >>> igi PATH >>>") != 1 {
+	if strings.Count(get(t, filepath.Join(c.Home, ".profile")), "# >>> igotit PATH >>>") != 1 {
 		t.Fatal("duplicate PATH")
 	}
-	if strings.Count(get(t, filepath.Join(c.Home, ".zshrc")), "# >>> igi PATH >>>") != 1 {
+	if strings.Count(get(t, filepath.Join(c.Home, ".zshrc")), "# >>> igotit PATH >>>") != 1 {
 		t.Fatal("interactive zsh PATH missing")
 	}
 	tx, _, err := Plan(c, "uninstall", s, files, &bytes.Buffer{})
@@ -591,8 +591,51 @@ func TestMultiAgentProjectInstallSharesAgentsMD(t *testing.T) {
 func TestSubcommandHelpExitsZero(t *testing.T) {
 	var out, stderr bytes.Buffer
 	code := Run([]string{"install", "--help"}, strings.NewReader(""), &out, &stderr)
-	if code != 0 || !strings.Contains(out.String(), "igotit setup") {
+	if code != 0 || !strings.Contains(out.String(), "igi setup") {
 		t.Fatalf("install --help: exit %d, out=%q, err=%q", code, out.String(), stderr.String())
+	}
+}
+
+func TestEmbeddedSkillsAndAgentDetection(t *testing.T) {
+	files, err := EmbeddedSkillFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"skills/igotit/SKILL.md", "skills/igotit/assets/instructions.md", "skills/igotit/references/cli.md"} {
+		if len(files[want]) == 0 {
+			t.Fatalf("missing embedded file %s", want)
+		}
+	}
+	c, _ := fixture(t)
+	put(t, filepath.Join(c.Home, ".cursor", "settings.json"), "{}")
+	put(t, filepath.Join(c.Home, ".gemini", "config", "rules", "x.md"), "")
+	detected := DetectAgents(c)
+	if !member(detected, "cursor") || !member(detected, "antigravity") || member(detected, "opencode") {
+		t.Fatalf("unexpected detected agents: %v", detected)
+	}
+}
+
+func TestProjectScopeDefaultsToCurrentDirectory(t *testing.T) {
+	c, _ := fixture(t)
+	orig, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(c.Project); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(orig) })
+	var out, stderr bytes.Buffer
+	// No --project flag and no --package flag: uses cwd and embedded skills.
+	code := Run([]string{"install", "--home", c.Home, "--agents", "codex", "--scope", "project", "--instructions", "project", "--yes"}, strings.NewReader(""), &out, &stderr)
+	if code != 0 {
+		t.Fatalf("cwd project install failed (%d): %s\n%s", code, stderr.String(), out.String())
+	}
+	if !exists(filepath.Join(c.Project, ".agents", "skills", "igotit", "SKILL.md")) {
+		t.Fatal("missing project skill in cwd")
+	}
+	if !strings.Contains(get(t, filepath.Join(c.Project, "AGENTS.md")), start) {
+		t.Fatal("missing AGENTS.md instructions in cwd")
 	}
 }
 

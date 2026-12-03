@@ -1,41 +1,50 @@
 # Setup help
 
-Use the installer from an extracted release package. `install.sh` and `install.ps1`
-launch the separate `igi-setup` program bundled alongside the engine. That program
-is used only for setup; it is not installed as part of the runtime engine.
-The graph executable never installs skills or changes agent instructions.
-The skill is named **igotit**. It uses the **igi** command to manage project memory.
+Install once with the one-line installer from the [README](../README.md) (or extract a
+release archive from [Releases](https://github.com/jacoblockett/igotit/releases) and run
+its `install.sh` / `install.ps1`). After installation, manage skills and optional
+instructions anytime with **`igi setup`** — no downloaded archive is needed.
+
+The skill is named **igotit**. Its CLI command is **igi**, and project memory lives in `.igi/`.
+`igi init` only creates `.igi/`; skills and agent instructions are managed exclusively by `igi setup`.
+
+## Per-project vs. all-projects setup
+
+- **All projects (`--scope user`, default):** Installs the `igotit` skill once in each
+  selected agent's global directory so it works everywhere.
+- **One project (`--scope project` or `--instructions project`):** Open a terminal
+  **inside that project** and run `igi setup`. Project-scoped actions automatically
+  target your current working directory — you never need to type a project path.
 
 ## Options
 
-With no arguments, the installer asks what you want to do. Noninteractive example:
+With no arguments, `igi setup` runs guided setup and auto-detects installed agents.
+Noninteractive examples:
 
 ```sh
-./install.sh install --agents codex,gemini-cli --instructions user --yes
-./install.sh instructions-add --agents all --instructions project --project /path/to/repo --yes
-./install.sh instructions-remove --agents all --instructions project --project /path/to/repo --yes
-./install.sh status
+igi setup install --agents codex,gemini-cli --instructions user --yes
+igi setup instructions-add --agents all --instructions project --yes
+igi setup instructions-remove --agents all --instructions project --yes
+igi setup status
 ```
 
-On Windows, pass the same arguments after `-File .\install.ps1` in the README's
-PowerShell command. Quote comma-separated agent lists, for example
-`--agents 'codex,gemini-cli'`, and use quoted absolute Windows paths for `--project`.
+On Windows PowerShell, quote comma-separated agent lists, for example `--agents 'codex,gemini-cli'`.
 
 - `--agents`: comma-separated names or `all`: `codex`, `claude-code`, `cursor`,
-  `opencode`, `gemini-cli`, `antigravity`.
+  `opencode`, `gemini-cli`, `antigravity` (defaults to detected agents).
 - `--scope user|project`: where the skill is installed. Defaults to `user`.
-- `--instructions none|user|project|both`: optional instruction scope.
+- `--instructions none|user|project|both`: optional automatic instruction scope.
   Noninteractive setup defaults to `none`; explicit instruction actions require a scope.
-- `--project PATH`: required for project skill or instruction setup/removal.
+- `--project PATH`: optional override for scripting/CI (defaults to the current working directory).
 - `--home PATH`: use an isolated profile, useful for portable installs and testing.
   It does not change the account's real PATH or inherit custom agent roots.
-- `--package PATH`: use a different extracted release package.
+- `--package PATH`: optional extracted release package (otherwise uses the skill files embedded in `igi`).
 - `--confirm-manual`: acknowledge a manual instruction action you have actually completed.
 
-The final confirmation lists files that will change. Shared instruction files can
-affect multiple agents. The installer keeps an ownership receipt so repeated setup,
-updates, and removal can preserve unrelated content. It stops if an installed file
-or managed block was edited; reconcile that change before replacing/removing it.
+Before changing anything, setup lists every file it will write or remove. Shared
+instruction files can affect multiple agents. Setup keeps an ownership receipt so
+repeated runs, updates, and removal preserve unrelated content. It stops if an
+installed file or managed block was edited; reconcile that change before replacing/removing it.
 
 ## What goes where
 
@@ -48,19 +57,18 @@ or managed block was edited; reconcile that change before replacing/removing it.
 | Gemini CLI | `~/.gemini/skills/igotit` | `.gemini/skills/igotit` |
 | Antigravity | `~/.gemini/config/skills/igotit` | `.agents/skills/igotit` |
 
-The same canonical `skills/igotit/` package is used for each target. The installer
-honors `CODEX_HOME` (for Codex instructions), `CLAUDE_CONFIG_DIR`, and
-`XDG_CONFIG_HOME`. Custom settings that disable an agent's instruction system
-still need to be addressed in that agent.
+The same canonical `skills/igotit/` package is used for each target. Setup honors
+`CODEX_HOME` (for Codex instructions), `CLAUDE_CONFIG_DIR`, and `XDG_CONFIG_HOME`.
+Custom settings that disable an agent's instruction system still need to be addressed in that agent.
 
-Windows engine: `%LOCALAPPDATA%\Programs\igi\bin\igi.exe`.
-Windows receipt: `%LOCALAPPDATA%\igi\install.json`.
-macOS/Linux engine: `~/.local/bin/igi`.
-macOS/Linux receipt: `~/.local/share/igi/install.json`.
+- Windows engine: `%LOCALAPPDATA%\Programs\igotit\bin\igi.exe`
+- Windows receipt: `%LOCALAPPDATA%\igotit\install.json`
+- macOS/Linux engine: `~/.local/bin/igi`
+- macOS/Linux receipt: `~/.local/share/igotit/install.json`
 
-## Persistent instructions
+## Automatic instructions
 
-Setup adds a marked `<!-- igi:start -->` / `<!-- igi:end -->` block or a dedicated
+Setup adds a marked `<!-- igotit:start -->` / `<!-- igotit:end -->` block or a dedicated
 native rule file. Removal affects only that owned content. User and project scopes
 are independent: removing a project block does not disable user-wide instructions.
 
@@ -70,31 +78,28 @@ are independent: removing a project block does not disable user-wide instruction
 - Gemini CLI uses its configured context filename (normally `GEMINI.md`).
 - Antigravity uses a global always-on rule or project `AGENTS.md` / `GEMINI.md`.
 - Cursor project instructions use an always-applied native rule. User rules are a
-  manual operation in the application's settings. The installer prints the text;
-  to remove it, remove only that marked block. Confirm after completing the action.
+  manual operation in the application's settings. Setup prints the text; to remove it,
+  remove only that marked block. Confirm after completing the action.
 
-Setup avoids creating a new shared `AGENTS.md` that would shadow an existing
-OpenCode `CLAUDE.md` fallback. It previews native targets rather than assuming that
-every agent reads the same file. Symlinked targets require manual management.
+Setup avoids creating a new shared `AGENTS.md` that would shadow an existing OpenCode
+`CLAUDE.md` fallback. Symlinked targets require manual management.
 
-Uninstall removes selected skills. It retains the shared engine while other managed
-skills or instructions still use it. Use `status` to inspect what remains, and
-remove each scope explicitly. `.igi` project memory is never removed by setup.
+Uninstall removes selected skills and retains the `igi` binary while other managed
+skills or instructions still use it. Use `igi setup status` to inspect what remains.
+`.igi/` project memory is never removed by setup.
 
 ## If something is missing
 
-- **`igi` is not found:** restart the terminal and agent. Unix PATH is added through
+- **`igi` is not found:** restart your terminal and agent. Unix PATH is added through
   shell profiles; Windows uses the user environment. Installed skills also contain
   `assets/engine-path.txt` so an agent can use the exact executable path when a GUI
-  process still has an old PATH. For manual skill-only installs, install the engine separately.
-- **The skill is missing:** check the selected agent and scope with `status`, then
-  restart the agent. A workspace skill may override a user skill.
+  process still has an old PATH.
+- **The skill is missing:** check the selected agent and scope with `igi setup status`,
+  then restart the agent. A workspace skill may override a user skill.
 - **Instructions are not applying:** check native rule settings, custom roots,
-  overrides, and any pending manual steps. Persistent instructions guide the agent;
-  they do not install a hook or guarantee compliance by the host.
-- **Checksum failure:** re-extract a complete release archive. Setup checks
-  `checksums.txt` before installing files. Release `SHA256SUMS` additionally checks
-  the downloaded archive; compare it before extracting.
+  overrides, and any pending manual steps. Instructions guide the agent; they do not
+  install a hook or guarantee compliance by the host.
+- **Checksum failure:** re-run the installer or re-download a complete release archive.
 
 ## Build from source
 

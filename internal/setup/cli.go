@@ -14,20 +14,21 @@ import (
 	"strings"
 )
 
-const help = `igotit setup — installation and agent integration
+const help = `igi setup — manage igotit skills and optional agent instructions
 
-Run install.sh or install.ps1 with no arguments for guided setup.
+Run 'igi setup' with no arguments for guided setup.
+Project-scoped actions automatically target your current directory (run from inside your repo).
 
 Actions: install, update, instructions-add, instructions-remove, uninstall, status
 Options (after the action):
   --agents codex,claude-code,cursor,opencode,gemini-cli,antigravity  (or all)
-  --scope user|project              skill scope (default user)
-  --instructions none|user|project|both   optional instruction scope
-  --project PATH                   project directory
-  --yes                            noninteractive; injection defaults to none
+  --scope user|project              skill scope (default user: all projects)
+  --instructions none|user|project|both   optional automatic instructions
+  --project PATH                   override project directory (defaults to current directory)
+  --yes                            noninteractive; instructions default to none
   --confirm-manual                 acknowledge completion of manual rule steps
   --home PATH                      isolated/portable user profile
-  --package PATH                   extracted release package
+  --package PATH                   optional extracted release package
 
 No engine, skill or project memory is removed by instructions-remove.
 Uninstall preserves project memory and retains the engine while other managed
@@ -44,21 +45,17 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 		fmt.Fprint(out, help)
 		return 0
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return fail(err)
-	}
 	guided := len(args) == 0
 	action := "install"
 	if !guided {
 		action = args[0]
 	}
-	flags := flag.NewFlagSet("igi-setup", flag.ContinueOnError)
+	flags := flag.NewFlagSet("igi setup", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	home, pkg, project, scope, instructions, agentList := "", filepath.Dir(exe), "", "user", "none", ""
+	home, pkg, project, scope, instructions, agentList := "", "", "", "user", "none", ""
 	yes, confirmManual := false, false
 	flags.StringVar(&home, "home", "", "portable profile")
-	flags.StringVar(&pkg, "package", pkg, "release directory")
+	flags.StringVar(&pkg, "package", "", "release directory")
 	flags.StringVar(&project, "project", "", "project directory")
 	flags.StringVar(&scope, "scope", "user", "skill scope")
 	flags.StringVar(&instructions, "instructions", "none", "instruction scope")
@@ -93,6 +90,7 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 		}
 		return s, nil
 	}
+	var err error
 	if guided {
 		fmt.Fprintln(out, "igotit setup")
 		action, err = ask("Action: install, update, instructions-add, instructions-remove, uninstall, status", "install")
@@ -126,13 +124,19 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 	}
 	if !yes {
 		if agentList == "" {
-			agentList, err = ask("Agents (comma-separated): "+strings.Join(Agents, ", "), "all")
+			detected := DetectAgents(c)
+			defaultAgents := "all"
+			if len(detected) > 0 {
+				defaultAgents = strings.Join(detected, ",")
+				fmt.Fprintf(out, "Detected agents: %s\n", defaultAgents)
+			}
+			agentList, err = ask("Agents (comma-separated or 'all'): "+strings.Join(Agents, ", "), defaultAgents)
 			if err != nil {
 				return fail(err)
 			}
 		}
 		if action == "install" || action == "update" || action == "uninstall" {
-			scope, err = ask("Skill scope: user or project", scope)
+			scope, err = ask("Skill scope — user (all projects) or project (current directory)", scope)
 			if err != nil {
 				return fail(err)
 			}
@@ -143,13 +147,18 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 		} else if defaultInstructions == "none" && action == "uninstall" {
 			defaultInstructions = scope
 		}
-		instructions, err = ask("Optional persistent instructions: none, user, project, both", defaultInstructions)
+		instructions, err = ask("Optional automatic instructions — none, user (all projects), project (current directory), both", defaultInstructions)
 		if err != nil {
 			return fail(err)
 		}
 	}
 	if agentList == "" {
-		return fail(fmt.Errorf("choose --agents (or all)"))
+		detected := DetectAgents(c)
+		if len(detected) > 0 && yes {
+			agentList = strings.Join(detected, ",")
+		} else {
+			return fail(fmt.Errorf("choose --agents (or all)"))
+		}
 	}
 	if agentList == "all" {
 		c.Agents = append([]string{}, Agents...)
@@ -163,14 +172,11 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 		}
 	}
 	if scope == "project" || instructions == "project" || instructions == "both" {
-		if project == "" && !yes {
-			project, err = ask("Project directory", ".")
+		if project == "" {
+			project, err = os.Getwd()
 			if err != nil {
 				return fail(err)
 			}
-		}
-		if project == "" {
-			return fail(fmt.Errorf("--project is required for project scope"))
 		}
 	}
 	if project != "" {
@@ -183,13 +189,32 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 	if (action == "instructions-add" || action == "instructions-remove") && instructions == "none" {
 		return fail(fmt.Errorf("choose --instructions user, project, or both"))
 	}
-	// Package verification is needed for installation and new instruction text,
-	// but removal must keep working even after an archive is no longer available.
 	files := map[string][]byte{}
 	if action == "install" || action == "update" || action == "instructions-add" {
-		files, err = validatePackage(c.Package)
-		if err != nil {
-			return fail(err)
+		if c.Package != "" {
+			files, err = validatePackage(c.Package)
+			if err != nil {
+				return fail(err)
+			}
+		} else {
+			files, err = EmbeddedSkillFiles()
+			if err != nil {
+				return fail(err)
+			}
+			if action == "install" || action == "update" {
+				binary := "igi"
+				if c.OS == "windows" {
+					binary += ".exe"
+				}
+				target := filepath.Join(c.Bin, binary)
+				if !exists(target) {
+					if exe, exeErr := os.Executable(); exeErr == nil {
+						if b, readErr := os.ReadFile(exe); readErr == nil && len(b) > 0 {
+							files[binary] = b
+						}
+					}
+				}
+			}
 		}
 	}
 	if err := safePath(c.Data); err != nil {

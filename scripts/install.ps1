@@ -1,13 +1,57 @@
 $ErrorActionPreference = 'Stop'
-$igiSetup = Join-Path $PSScriptRoot 'igi-setup.exe'
-if (-not (Test-Path -LiteralPath $igiSetup -PathType Leaf)) {
-    throw 'Extract the complete igotit release package, then run its install.ps1.'
+
+$repo = if ($env:IGOTIT_REPO) { $env:IGOTIT_REPO } else { 'jacoblockett/igotit' }
+$tag = if ($env:IGOTIT_VERSION) { $env:IGOTIT_VERSION } else { 'v1.0.0' }
+
+# Support running directly from an extracted release archive.
+if ($PSScriptRoot) {
+    $localIgi = Join-Path $PSScriptRoot 'igi.exe'
+    $localSums = Join-Path $PSScriptRoot 'checksums.txt'
+    if ((Test-Path -LiteralPath $localIgi -PathType Leaf) -and (Test-Path -LiteralPath $localSums -PathType Leaf)) {
+        $checks = @(Get-Content -LiteralPath $localSums | Where-Object { $_ -match '^[0-9a-f]{64}  igi\.exe$' })
+        if ($checks.Count -ne 1 -or
+            (Get-FileHash -LiteralPath $localIgi -Algorithm SHA256).Hash.ToLowerInvariant() -ne $checks[0].Substring(0, 64)) {
+            throw 'igi.exe checksum mismatch. Re-extract a complete trusted release archive.'
+        }
+        if ($args.Count -eq 0) {
+            & $localIgi setup install --package $PSScriptRoot
+        } else {
+            & $localIgi setup @args --package $PSScriptRoot
+        }
+        exit $LASTEXITCODE
+    }
 }
-$igiChecks = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'checksums.txt') |
-    Where-Object { $_ -match '^[0-9a-f]{64}  igi-setup\.exe$' })
-if ($igiChecks.Count -ne 1 -or
-    (Get-FileHash -LiteralPath $igiSetup -Algorithm SHA256).Hash.ToLowerInvariant() -ne $igiChecks[0].Substring(0, 64)) {
-    throw 'Installer checksum mismatch. Re-extract a complete trusted release package.'
+
+$arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
+    'X64'   { 'amd64' }
+    'Arm64' { 'arm64' }
+    default { throw "Unsupported Windows architecture: $_" }
 }
-& $igiSetup @args
-exit $LASTEXITCODE
+
+$archive = "igotit_${tag}_windows_${arch}.zip"
+$baseUrl = "https://github.com/${repo}/releases/download/${tag}"
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("igotit-install-" + [System.Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+
+try {
+    Write-Host "Downloading igotit ${tag} (windows/${arch})..."
+    $archivePath = Join-Path $tmp $archive
+    $sumsPath = Join-Path $tmp 'SHA256SUMS'
+    Invoke-WebRequest -UseBasicParsing -Uri "${baseUrl}/${archive}" -OutFile $archivePath
+    Invoke-WebRequest -UseBasicParsing -Uri "${baseUrl}/SHA256SUMS" -OutFile $sumsPath
+
+    $pattern = "^[0-9a-f]{64}  " + [regex]::Escape($archive) + "$"
+    $checks = @(Get-Content -LiteralPath $sumsPath | Where-Object { $_ -match $pattern })
+    $actual = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($checks.Count -ne 1 -or $actual -ne $checks[0].Substring(0, 64)) {
+        throw "Checksum mismatch for ${archive}."
+    }
+
+    $pkg = Join-Path $tmp 'pkg'
+    Expand-Archive -LiteralPath $archivePath -DestinationPath $pkg -Force
+    $igi = Join-Path $pkg 'igi.exe'
+    & $igi setup install --package $pkg
+    exit $LASTEXITCODE
+} finally {
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}

@@ -24,6 +24,7 @@ Usage: igi <command> [arguments] [flags]
   stats  [--json]
   apply  [--file PATH] [--dry-run] [--json]   (otherwise reads NDJSON stdin)
   check  [--git] [--warn] [--json]
+  setup  [action] [options]                   manage skills and agent instructions
 
 Exit codes: 0 success, 1 runtime/I/O, 2 invalid input, 3 audit issues.
 Paths and attempt evidence are relative to the .igi project root.
