@@ -48,12 +48,15 @@ Optional flags:
 - `--no-agents-file` skips injecting the agent instruction block.
 - `--user` installs the skill file and agent instruction block at user scope.
 - `--update` updates existing skill or agent files that differ from the current version without prompting.
+- `--agents LIST` specifies comma-separated agents or `all` (defaults to detected agents).
+
+Re-running `igotit init` in an already-initialized project prompts before updating any differing skill or agent files, or exits with an error if nothing would change.
 
 Supported agents: Codex, Claude Code, Cursor, OpenCode, Gemini CLI, and Antigravity.
 
 ## Updating and Uninstall
 
-To update `igotit`, re-run the installation command above.
+To update `igotit`, re-run the installation command above. Then run `igotit init --update` (or `igotit init --user --update` for user scope) to refresh existing skill and agent files.
 
 To remove the injected instruction block from a project's agent files without touching project memory:
 
@@ -68,4 +71,4 @@ To remove `igotit` completely, delete the binary:
 
 ---
 
-[CLI Reference](skills/igotit/references/cli.md) Â· [MIT License](LICENSE)
+[CLI Reference](skills/igotit/references/cli.md) · [MIT License](LICENSE)

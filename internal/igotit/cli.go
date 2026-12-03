@@ -61,30 +61,27 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 	runtimeError := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 1 }
 	inputError := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 2 }
 
-	// Extract global --path before command name while preserving subcommand flags.
+	// Extract global --path before command name.
 	pathOverride := ""
-	rest := make([]string, 0, len(args))
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			rest = append(rest, args[i:]...)
-			break
-		}
+	idx := 0
+	for idx < len(args) {
+		a := args[idx]
 		if a == "--path" {
-			if i+1 >= len(args) {
+			if idx+1 >= len(args) {
 				return inputError(fmt.Errorf("--path requires a value"))
 			}
-			i++
-			pathOverride = args[i]
+			pathOverride = args[idx+1]
+			idx += 2
 			continue
 		}
 		if strings.HasPrefix(a, "--path=") {
 			pathOverride = strings.TrimPrefix(a, "--path=")
+			idx++
 			continue
 		}
-		rest = append(rest, a)
+		break
 	}
-	args = rest
+	args = args[idx:]
 
 	if len(args) == 0 {
 		fmt.Fprint(out, topHelp)
@@ -109,15 +106,12 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 	command := args[0]
 	cmdArgs := args[1:]
 
-	// Resolve working directory override from --path (accepts root or .igotit dir).
-	resolveBase := func(flagPath string) (string, error) {
-		p := flagPath
-		if p == "" {
-			p = pathOverride
-		}
-		if p == "" {
+	// Resolve working directory from global --path (accepts root or .igotit dir).
+	resolveBase := func() (string, error) {
+		if pathOverride == "" {
 			return cwd, nil
 		}
+		p := pathOverride
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(cwd, p)
 		}
@@ -131,15 +125,13 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		return p, nil
 	}
 
-	newFlags := func(name, usage string) (*pflag.FlagSet, *string) {
+	newFlags := func(name, usage string) *pflag.FlagSet {
 		fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
 		fs.SetOutput(io.Discard)
-		localPath := pathOverride
-		fs.StringVar(&localPath, "path", localPath, "project root or .igotit directory")
 		fs.Usage = func() {
 			fmt.Fprintf(out, "Usage: %s\n\nFlags:\n%s", usage, fs.FlagUsages())
 		}
-		return fs, &localPath
+		return fs
 	}
 
 	parse := func(fs *pflag.FlagSet, a []string) (bool, error) {
@@ -153,7 +145,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 
 	switch command {
 	case "init":
-		fs, lp := newFlags("init", "igotit init [--no-skill-file] [--no-agents-file] [--user] [--update] [--agents LIST]")
+		fs := newFlags("init", "igotit init [--no-skill-file] [--no-agents-file] [--user] [--update] [--agents LIST]")
 		var noSkill, noAgents, userScope, update bool
 		var agents string
 		fs.BoolVar(&noSkill, "no-skill-file", false, "skip installing the igotit skill file")
@@ -170,7 +162,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 			return inputError(fmt.Errorf("init takes no positional arguments"))
 		}
 		_, _, _, _, _ = noSkill, noAgents, userScope, update, agents
-		base, err := resolveBase(*lp)
+		base, err := resolveBase()
 		if err != nil {
 			return runtimeError(err)
 		}
@@ -184,10 +176,10 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		return 0
 
 	case "create":
-		return runCreate(cwd, cmdArgs, pathOverride, resolveBase, out, stderr)
+		return runCreate(cmdArgs, resolveBase, out, stderr)
 
 	case "set":
-		fs, lp := newFlags("set", "igotit set <ID-OR-PATH> <PROPERTY> <VALUE> [--json]")
+		fs := newFlags("set", "igotit set <ID-OR-PATH> <PROPERTY> <VALUE> [--json]")
 		var asJSON bool
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
 		if helped, err := parse(fs, cmdArgs); helped {
@@ -198,10 +190,10 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if fs.NArg() != 3 {
 			return inputError(fmt.Errorf("usage: igotit set <ID-OR-PATH> <PROPERTY> <VALUE>"))
 		}
-		return runSet(resolveBase, *lp, fs.Arg(0), fs.Arg(1), fs.Arg(2), asJSON, out, runtimeError, inputError)
+		return runSet(resolveBase, fs.Arg(0), fs.Arg(1), fs.Arg(2), asJSON, out, runtimeError, inputError)
 
 	case "tag":
-		fs, lp := newFlags("tag", "igotit tag [--json] <ID-OR-PATH> <+TAG|-TAG>...")
+		fs := newFlags("tag", "igotit tag [--json] <ID-OR-PATH> <+TAG|-TAG>...")
 		fs.SetInterspersed(false)
 		var asJSON bool
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
@@ -213,11 +205,11 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if fs.NArg() < 2 {
 			return inputError(fmt.Errorf("usage: igotit tag <ID-OR-PATH> <+TAG|-TAG>..."))
 		}
-		return runTag(resolveBase, *lp, fs.Arg(0), fs.Args()[1:], asJSON, out, runtimeError, inputError)
+		return runTag(resolveBase, fs.Arg(0), fs.Args()[1:], asJSON, out, runtimeError, inputError)
 
 	case "relate", "unrelate":
 		usage := fmt.Sprintf("igotit %s <SRC> <DST>... [--rel REL] [--json]", command)
-		fs, lp := newFlags(command, usage)
+		fs := newFlags(command, usage)
 		var rel string
 		var asJSON bool
 		fs.StringVar(&rel, "rel", "", "explicit relation (relates, governs, warns, touches, blocks, calls, handles, reads, writes, uses)")
@@ -230,10 +222,10 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if fs.NArg() < 2 {
 			return inputError(fmt.Errorf("usage: %s", usage))
 		}
-		return runRelate(resolveBase, *lp, command == "unrelate", fs.Arg(0), fs.Args()[1:], rel, asJSON, out, runtimeError, inputError)
+		return runRelate(resolveBase, command == "unrelate", fs.Arg(0), fs.Args()[1:], rel, asJSON, out, runtimeError, inputError)
 
 	case "replace":
-		fs, lp := newFlags("replace", "igotit replace <OLD> <NEW> --reason <TEXT> [--title TEXT] [--body TEXT] [--pin] [--json]")
+		fs := newFlags("replace", "igotit replace <OLD> <NEW> --reason <TEXT> [--title TEXT] [--body TEXT] [--pin] [--json]")
 		var reason, title, body string
 		var pin, asJSON bool
 		fs.StringVar(&reason, "reason", "", "single-line reason for replacing the decision")
@@ -249,10 +241,10 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if fs.NArg() != 2 {
 			return inputError(fmt.Errorf("usage: igotit replace <OLD> <NEW> --reason <TEXT>"))
 		}
-		return runReplace(resolveBase, *lp, fs.Arg(0), fs.Arg(1), reason, title, body, pin, fs.Changed("pin"), asJSON, out, runtimeError, inputError)
+		return runReplace(resolveBase, fs.Arg(0), fs.Arg(1), reason, title, body, pin, fs.Changed("pin"), asJSON, out, runtimeError, inputError)
 
 	case "attempt":
-		fs, lp := newFlags("attempt", "igotit attempt <TASK> --tried <TEXT> --outcome <TEXT> [--file PATH] [--json]")
+		fs := newFlags("attempt", "igotit attempt <TASK> --tried <TEXT> --outcome <TEXT> [--file PATH] [--json]")
 		var tried, outcome, file string
 		var asJSON bool
 		fs.StringVar(&tried, "tried", "", "approach that was tried")
@@ -267,11 +259,11 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if fs.NArg() != 1 {
 			return inputError(fmt.Errorf("usage: igotit attempt <TASK> --tried <TEXT> --outcome <TEXT> [--file PATH]"))
 		}
-		return runAttempt(resolveBase, *lp, fs.Arg(0), tried, outcome, file, asJSON, out, runtimeError, inputError)
+		return runAttempt(resolveBase, fs.Arg(0), tried, outcome, file, asJSON, out, runtimeError, inputError)
 
 	case "verify", "archive", "delete":
 		usage := fmt.Sprintf("igotit %s <ID-OR-PATH>... [--json]", command)
-		fs, lp := newFlags(command, usage)
+		fs := newFlags(command, usage)
 		var asJSON bool
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
 		if helped, err := parse(fs, cmdArgs); helped {
@@ -282,10 +274,10 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if fs.NArg() == 0 {
 			return inputError(fmt.Errorf("usage: %s", usage))
 		}
-		return runBulkOp(resolveBase, *lp, command, fs.Args(), asJSON, out, runtimeError, inputError)
+		return runBulkOp(resolveBase, command, fs.Args(), asJSON, out, runtimeError, inputError)
 
 	case "batch":
-		fs, lp := newFlags("batch", "igotit batch [--file PATH] [--dry-run] [--json]")
+		fs := newFlags("batch", "igotit batch [--file PATH] [--dry-run] [--json]")
 		var file string
 		var dryRun, asJSON bool
 		fs.StringVar(&file, "file", "", "NDJSON file (defaults to stdin)")
@@ -299,7 +291,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if fs.NArg() != 0 {
 			return inputError(fmt.Errorf("batch takes no positional arguments"))
 		}
-		base, err := resolveBase(*lp)
+		base, err := resolveBase()
 		if err != nil {
 			return runtimeError(err)
 		}
@@ -332,7 +324,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		return executeBatch(s, b, dryRun, asJSON, out, runtimeError, inputError)
 
 	case "brief":
-		fs, lp := newFlags("brief", "igotit brief [--budget 1000] [--json]")
+		fs := newFlags("brief", "igotit brief [--budget 1000] [--json]")
 		var budget int
 		var asJSON bool
 		fs.IntVar(&budget, "budget", 1000, "maximum output tokens")
@@ -348,12 +340,12 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if err := validBudget(budget, 0); err != nil {
 			return inputError(err)
 		}
-		return runRead(resolveBase, *lp, budget, asJSON, false, out, runtimeError, func(s *Store) ([]Item, error) {
+		return runRead(resolveBase, budget, asJSON, false, out, runtimeError, func(s *Store) ([]Item, error) {
 			return s.brief()
 		})
 
 	case "context":
-		fs, lp := newFlags("context", "igotit context <ID-OR-PATH> [--depth 2] [--budget 1500] [--json]")
+		fs := newFlags("context", "igotit context <ID-OR-PATH> [--depth 2] [--budget 1500] [--json]")
 		var depth, budget int
 		var asJSON bool
 		fs.IntVar(&depth, "depth", 2, "neighbor hops")
@@ -374,12 +366,12 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if err != nil {
 			return inputError(err)
 		}
-		return runRead(resolveBase, *lp, budget, asJSON, false, out, runtimeError, func(s *Store) ([]Item, error) {
+		return runRead(resolveBase, budget, asJSON, false, out, runtimeError, func(s *Store) ([]Item, error) {
 			return s.context(target, depth)
 		})
 
 	case "show":
-		fs, lp := newFlags("show", "igotit show <ID-OR-PATH>... [--budget 1500] [--json]")
+		fs := newFlags("show", "igotit show <ID-OR-PATH>... [--budget 1500] [--json]")
 		var budget int
 		var asJSON bool
 		fs.IntVar(&budget, "budget", 1500, "maximum output tokens")
@@ -403,7 +395,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 			}
 			ids[i] = id
 		}
-		base, err := resolveBase(*lp)
+		base, err := resolveBase()
 		if err != nil {
 			return runtimeError(err)
 		}
@@ -438,7 +430,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		return 0
 
 	case "get":
-		fs, lp := newFlags("get", "igotit get <KIND> [--status STATUS] [--tag TAG] [--ready] [--all] [--budget 800] [--json]")
+		fs := newFlags("get", "igotit get <KIND> [--status STATUS] [--tag TAG] [--ready] [--all] [--budget 800] [--json]")
 		var status, tag string
 		var ready, includeAll, asJSON bool
 		var budget int
@@ -466,12 +458,12 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if status != "" && !validStatus(status) {
 			return inputError(fmt.Errorf("unknown status %q", status))
 		}
-		return runRead(resolveBase, *lp, budget, asJSON, false, out, runtimeError, func(s *Store) ([]Item, error) {
+		return runRead(resolveBase, budget, asJSON, false, out, runtimeError, func(s *Store) ([]Item, error) {
 			return s.listNodes(kind, tag, status, ready, includeAll)
 		})
 
 	case "search":
-		fs, lp := newFlags("search", "igotit search <QUERY> [--kind KIND] [--tag TAG] [--status STATUS] [--all] [--budget 800] [--json]")
+		fs := newFlags("search", "igotit search <QUERY> [--kind KIND] [--tag TAG] [--status STATUS] [--all] [--budget 800] [--json]")
 		var kind, tag, status string
 		var includeAll, asJSON bool
 		var budget int
@@ -503,12 +495,12 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		}
 		activeOnly := !includeAll && status == ""
 		query := fs.Arg(0)
-		return runRead(resolveBase, *lp, budget, asJSON, false, out, runtimeError, func(s *Store) ([]Item, error) {
+		return runRead(resolveBase, budget, asJSON, false, out, runtimeError, func(s *Store) ([]Item, error) {
 			return s.find(query, kind, tag, status, activeOnly)
 		})
 
 	case "status":
-		fs, lp := newFlags("status", "igotit status [--json]")
+		fs := newFlags("status", "igotit status [--json]")
 		var asJSON bool
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
 		if helped, err := parse(fs, cmdArgs); helped {
@@ -519,12 +511,12 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if fs.NArg() != 0 {
 			return inputError(fmt.Errorf("status takes no positional arguments"))
 		}
-		return runRead(resolveBase, *lp, 0, asJSON, true, out, runtimeError, func(s *Store) ([]Item, error) {
+		return runRead(resolveBase, 0, asJSON, true, out, runtimeError, func(s *Store) ([]Item, error) {
 			return s.stats()
 		})
 
 	case "check":
-		fs, lp := newFlags("check", "igotit check [--git] [--warn] [--json]")
+		fs := newFlags("check", "igotit check [--git] [--warn] [--json]")
 		var withGit, warn, asJSON bool
 		fs.BoolVar(&withGit, "git", false, "audit unmapped git changes")
 		fs.BoolVar(&warn, "warn", false, "exit zero even if issues are found")
@@ -537,7 +529,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if fs.NArg() != 0 {
 			return inputError(fmt.Errorf("check takes no positional arguments"))
 		}
-		base, err := resolveBase(*lp)
+		base, err := resolveBase()
 		if err != nil {
 			return runtimeError(err)
 		}
@@ -605,8 +597,8 @@ func parseKindArg(raw string, allowAll bool) (string, error) {
 	return "", fmt.Errorf("unknown kind %q", raw)
 }
 
-func runRead(resolveBase func(string) (string, error), flagPath string, budget int, asJSON, unbudgeted bool, out io.Writer, runtimeError func(error) int, fn func(*Store) ([]Item, error)) int {
-	base, err := resolveBase(flagPath)
+func runRead(resolveBase func() (string, error), budget int, asJSON, unbudgeted bool, out io.Writer, runtimeError func(error) int, fn func(*Store) ([]Item, error)) int {
+	base, err := resolveBase()
 	if err != nil {
 		return runtimeError(err)
 	}
@@ -704,7 +696,7 @@ func splitCSV(list []string) []string {
 	return out
 }
 
-func runCreate(cwd string, args []string, pathOverride string, resolveBase func(string) (string, error), out, stderr io.Writer) int {
+func runCreate(args []string, resolveBase func() (string, error), out, stderr io.Writer) int {
 	runtimeError := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 1 }
 	inputError := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 2 }
 
@@ -729,13 +721,11 @@ Use "igotit create <kind> --help" for kind-specific flags.
 	}
 	fs := pflag.NewFlagSet("create "+kind, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	localPath := pathOverride
 	var idArg, body, status, lines, isText, notText string
 	var priority int
 	var pin, asJSON bool
 	var tags, aliases, exports, relates []string
 
-	fs.StringVar(&localPath, "path", localPath, "project root or .igotit directory")
 	fs.StringVar(&body, "body", "", "detailed description")
 	fs.StringSliceVar(&tags, "tag", nil, "tag(s) to attach (repeatable or comma-separated)")
 	fs.StringSliceVar(&relates, "relate", nil, "node ID(s) or path(s) to link immediately")
@@ -812,7 +802,7 @@ Use "igotit create <kind> --help" for kind-specific flags.
 		title = fs.Arg(0)
 	}
 
-	base, err := resolveBase(localPath)
+	base, err := resolveBase()
 	if err != nil {
 		return runtimeError(err)
 	}
@@ -917,12 +907,12 @@ Use "igotit create <kind> --help" for kind-specific flags.
 	return 0
 }
 
-func runSet(resolveBase func(string) (string, error), flagPath, rawID, prop, val string, asJSON bool, out io.Writer, runtimeError, inputError func(error) int) int {
+func runSet(resolveBase func() (string, error), rawID, prop, val string, asJSON bool, out io.Writer, runtimeError, inputError func(error) int) int {
 	id, err := normalizeID(rawID, true)
 	if err != nil {
 		return inputError(err)
 	}
-	base, err := resolveBase(flagPath)
+	base, err := resolveBase()
 	if err != nil {
 		return runtimeError(err)
 	}
@@ -990,7 +980,7 @@ func runSet(resolveBase func(string) (string, error), flagPath, rawID, prop, val
 	return 0
 }
 
-func runTag(resolveBase func(string) (string, error), flagPath, rawID string, specs []string, asJSON bool, out io.Writer, runtimeError, inputError func(error) int) int {
+func runTag(resolveBase func() (string, error), rawID string, specs []string, asJSON bool, out io.Writer, runtimeError, inputError func(error) int) int {
 	id, err := normalizeID(rawID, true)
 	if err != nil {
 		return inputError(err)
@@ -1003,7 +993,7 @@ func runTag(resolveBase func(string) (string, error), flagPath, rawID string, sp
 			addTags = append(addTags, strings.TrimPrefix(spec, "+"))
 		}
 	}
-	base, err := resolveBase(flagPath)
+	base, err := resolveBase()
 	if err != nil {
 		return runtimeError(err)
 	}
@@ -1036,7 +1026,7 @@ func runTag(resolveBase func(string) (string, error), flagPath, rawID string, sp
 	return 0
 }
 
-func runRelate(resolveBase func(string) (string, error), flagPath string, unrelate bool, rawSrc string, rawDsts []string, rel string, asJSON bool, out io.Writer, runtimeError, inputError func(error) int) int {
+func runRelate(resolveBase func() (string, error), unrelate bool, rawSrc string, rawDsts []string, rel string, asJSON bool, out io.Writer, runtimeError, inputError func(error) int) int {
 	src, err := normalizeID(rawSrc, true)
 	if err != nil {
 		return inputError(err)
@@ -1048,7 +1038,7 @@ func runRelate(resolveBase func(string) (string, error), flagPath string, unrela
 			return inputError(err)
 		}
 	}
-	base, err := resolveBase(flagPath)
+	base, err := resolveBase()
 	if err != nil {
 		return runtimeError(err)
 	}
@@ -1114,7 +1104,7 @@ func runRelate(resolveBase func(string) (string, error), flagPath string, unrela
 	return 0
 }
 
-func runReplace(resolveBase func(string) (string, error), flagPath, rawOld, rawNew, reason, title, body string, pin, pinChanged, asJSON bool, out io.Writer, runtimeError, inputError func(error) int) int {
+func runReplace(resolveBase func() (string, error), rawOld, rawNew, reason, title, body string, pin, pinChanged, asJSON bool, out io.Writer, runtimeError, inputError func(error) int) int {
 	if !strings.HasPrefix(rawOld, "d:") {
 		rawOld = "d:" + rawOld
 	}
@@ -1129,7 +1119,7 @@ func runReplace(resolveBase func(string) (string, error), flagPath, rawOld, rawN
 	if err != nil {
 		return inputError(err)
 	}
-	base, err := resolveBase(flagPath)
+	base, err := resolveBase()
 	if err != nil {
 		return runtimeError(err)
 	}
@@ -1169,7 +1159,7 @@ func runReplace(resolveBase func(string) (string, error), flagPath, rawOld, rawN
 	return 0
 }
 
-func runAttempt(resolveBase func(string) (string, error), flagPath, rawTask, tried, outcome, file string, asJSON bool, out io.Writer, runtimeError, inputError func(error) int) int {
+func runAttempt(resolveBase func() (string, error), rawTask, tried, outcome, file string, asJSON bool, out io.Writer, runtimeError, inputError func(error) int) int {
 	if !strings.HasPrefix(rawTask, "t:") {
 		rawTask = "t:" + rawTask
 	}
@@ -1177,7 +1167,7 @@ func runAttempt(resolveBase func(string) (string, error), flagPath, rawTask, tri
 	if err != nil {
 		return inputError(err)
 	}
-	base, err := resolveBase(flagPath)
+	base, err := resolveBase()
 	if err != nil {
 		return runtimeError(err)
 	}
@@ -1212,7 +1202,7 @@ func runAttempt(resolveBase func(string) (string, error), flagPath, rawTask, tri
 	return 0
 }
 
-func runBulkOp(resolveBase func(string) (string, error), flagPath, opName string, rawIDs []string, asJSON bool, out io.Writer, runtimeError, inputError func(error) int) int {
+func runBulkOp(resolveBase func() (string, error), opName string, rawIDs []string, asJSON bool, out io.Writer, runtimeError, inputError func(error) int) int {
 	ids := make([]string, len(rawIDs))
 	for i, r := range rawIDs {
 		id, err := normalizeID(r, true)
@@ -1221,7 +1211,7 @@ func runBulkOp(resolveBase func(string) (string, error), flagPath, opName string
 		}
 		ids[i] = id
 	}
-	base, err := resolveBase(flagPath)
+	base, err := resolveBase()
 	if err != nil {
 		return runtimeError(err)
 	}

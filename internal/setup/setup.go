@@ -572,19 +572,17 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 	inputFail := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 2 }
 
 	name := "add-agents"
-	usage := "igotit add-agents [--agents LIST] [--scope project|user] [--skill]"
+	usage := "igotit add-agents [--agents LIST] [--user] [--skill]"
 	if !add {
 		name = "remove-agents"
-		usage = "igotit remove-agents [--agents LIST] [--scope project|user]"
+		usage = "igotit remove-agents [--agents LIST] [--user]"
 	}
 	fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var agentList, scope, pathOverride, homeOverride string
-	var withSkill bool
+	var agentList string
+	var userScope, withSkill bool
 	fs.StringVar(&agentList, "agents", "", "comma-separated agents or 'all' (defaults to detected)")
-	fs.StringVar(&scope, "scope", "project", "target scope: project (current directory) or user")
-	fs.StringVar(&pathOverride, "path", "", "project root directory (defaults to current directory)")
-	fs.StringVar(&homeOverride, "home", home, "override user home directory")
+	fs.BoolVar(&userScope, "user", false, "target user scope instead of current project")
 	if add {
 		fs.BoolVar(&withSkill, "skill", false, "also install the igotit skill files")
 	}
@@ -601,20 +599,11 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 	if fs.NArg() != 0 {
 		return inputFail(fmt.Errorf("%s takes no positional arguments", name))
 	}
-	if scope != "project" && scope != "user" {
-		return inputFail(fmt.Errorf("scope must be project or user"))
+	scope := "project"
+	if userScope {
+		scope = "user"
 	}
-	project := cwd
-	if pathOverride != "" {
-		if !filepath.IsAbs(pathOverride) {
-			pathOverride = filepath.Join(cwd, pathOverride)
-		}
-		project = pathOverride
-		if filepath.Base(project) == ".igotit" {
-			project = filepath.Dir(project)
-		}
-	}
-	c, err := Defaults(homeOverride, project)
+	c, err := Defaults(home, cwd)
 	if err != nil {
 		return fail(err)
 	}
@@ -793,30 +782,19 @@ func runInitInternal(cwd, home string, args []string, initStore func(string) int
 	fs := pflag.NewFlagSet("init", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var noSkill, noAgents, userScope, update bool
-	var agentList, pathOverride string
+	var agentList string
 	fs.BoolVar(&noSkill, "no-skill-file", false, "skip installing the igotit skill file")
 	fs.BoolVar(&noAgents, "no-agents-file", false, "skip injecting the igotit agent instructions block")
 	fs.BoolVar(&userScope, "user", false, "install skill file and agent instructions at user scope")
 	fs.BoolVar(&update, "update", false, "update existing skill or agent instruction files without prompting")
 	fs.StringVar(&agentList, "agents", "", "comma-separated agents or 'all' (defaults to detected)")
-	fs.StringVar(&pathOverride, "path", "", "project root or .igotit directory")
 	if err := fs.Parse(args); err != nil {
 		return inputFail(err)
 	}
 	if fs.NArg() != 0 {
 		return inputFail(fmt.Errorf("init takes no positional arguments"))
 	}
-	project := cwd
-	if pathOverride != "" {
-		if !filepath.IsAbs(pathOverride) {
-			pathOverride = filepath.Join(cwd, pathOverride)
-		}
-		project = pathOverride
-		if filepath.Base(project) == ".igotit" {
-			project = filepath.Dir(project)
-		}
-	}
-	c, err := Defaults(home, project)
+	c, err := Defaults(home, cwd)
 	if err != nil {
 		return fail(err)
 	}

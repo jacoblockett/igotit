@@ -6,6 +6,7 @@ import (
 	"igotit/internal/setup"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -15,56 +16,79 @@ func main() {
 		fmt.Fprintf(os.Stderr, "igotit: %v\n", err)
 		os.Exit(1)
 	}
-	args := os.Args[1:]
+	base, args, err := parseGlobalPath(cwd, os.Args[1:])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "igotit: %v\n", err)
+		os.Exit(2)
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "add-agents":
-			os.Exit(setup.RunAddAgents(cwd, args[1:], os.Stdout, os.Stderr))
+			os.Exit(setup.RunAddAgents(base, args[1:], os.Stdout, os.Stderr))
 		case "remove-agents":
-			os.Exit(setup.RunRemoveAgents(cwd, args[1:], os.Stdout, os.Stderr))
+			os.Exit(setup.RunRemoveAgents(base, args[1:], os.Stdout, os.Stderr))
+		case "init":
+			if !hasHelpFlag(args[1:]) {
+				initStore := func(project string) int {
+					return igotit.Run(project, []string{"init"}, os.Stdin, io.Discard, os.Stderr)
+				}
+				os.Exit(setup.RunInit(base, args[1:], initStore, os.Stdout, os.Stderr))
+			}
 		case "help":
 			if len(args) == 2 && args[1] == "add-agents" {
-				os.Exit(setup.RunAddAgents(cwd, []string{"--help"}, os.Stdout, os.Stderr))
+				os.Exit(setup.RunAddAgents(base, []string{"--help"}, os.Stdout, os.Stderr))
 			}
 			if len(args) == 2 && args[1] == "remove-agents" {
-				os.Exit(setup.RunRemoveAgents(cwd, []string{"--help"}, os.Stdout, os.Stderr))
+				os.Exit(setup.RunRemoveAgents(base, []string{"--help"}, os.Stdout, os.Stderr))
 			}
 		}
 	}
-	if initArgs, ok := extractInitArgs(args); ok {
-		initStore := func(project string) int {
-			return igotit.Run(project, []string{"init"}, os.Stdin, io.Discard, os.Stderr)
-		}
-		os.Exit(setup.RunInit(cwd, initArgs, initStore, os.Stdout, os.Stderr))
-	}
-	os.Exit(igotit.Run(cwd, args, os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(igotit.Run(base, args, os.Stdin, os.Stdout, os.Stderr))
 }
 
-func extractInitArgs(args []string) ([]string, bool) {
-	var forwarded []string
-	found := false
-	for i := 0; i < len(args); i++ {
+func parseGlobalPath(cwd string, args []string) (string, []string, error) {
+	pathOverride := ""
+	i := 0
+	for i < len(args) {
 		a := args[i]
-		if !found {
-			if a == "--path" && i+1 < len(args) {
-				forwarded = append(forwarded, a, args[i+1])
-				i++
-				continue
+		if a == "--path" {
+			if i+1 >= len(args) {
+				return "", nil, fmt.Errorf("--path requires a value")
 			}
-			if strings.HasPrefix(a, "--path=") {
-				forwarded = append(forwarded, a)
-				continue
-			}
-			if a == "init" {
-				found = true
-				continue
-			}
-			return nil, false
+			pathOverride = args[i+1]
+			i += 2
+			continue
 		}
-		if a == "--help" || a == "-h" {
-			return nil, false
+		if strings.HasPrefix(a, "--path=") {
+			pathOverride = strings.TrimPrefix(a, "--path=")
+			i++
+			continue
 		}
-		forwarded = append(forwarded, a)
+		break
 	}
-	return forwarded, found
+	rest := args[i:]
+	if pathOverride == "" {
+		return cwd, rest, nil
+	}
+	p := pathOverride
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(cwd, p)
+	}
+	p, err := filepath.Abs(p)
+	if err != nil {
+		return "", nil, err
+	}
+	if filepath.Base(p) == ".igotit" {
+		p = filepath.Dir(p)
+	}
+	return p, rest, nil
+}
+
+func hasHelpFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--help" || a == "-h" {
+			return true
+		}
+	}
+	return false
 }
