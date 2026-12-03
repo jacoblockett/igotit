@@ -639,6 +639,73 @@ func TestProjectScopeDefaultsToCurrentDirectory(t *testing.T) {
 	}
 }
 
+func TestRunInitInteractiveOnboarding(t *testing.T) {
+	c, _ := fixture(t)
+	// First project: no user-level skill yet -> choose (1) local skill + (y) AGENTS.md.
+	var out, stderr bytes.Buffer
+	code := RunInitWithHome(c.Home, c.Project, strings.NewReader("codex\n1\ny\n"), &out, &stderr)
+	if code != 0 {
+		t.Fatalf("RunInitWithHome failed (%d): %s\n%s", code, stderr.String(), out.String())
+	}
+	if !exists(filepath.Join(c.Project, ".agents", "skills", "igotit", "SKILL.md")) {
+		t.Fatal("missing project-local skill")
+	}
+	if !strings.Contains(get(t, filepath.Join(c.Project, "AGENTS.md")), start) {
+		t.Fatal("missing project AGENTS.md block")
+	}
+
+	// Install user-level skill, then init a second project: should note user-level skill is optional.
+	c.Agents = []string{"codex"}
+	c.Scope = "user"
+	c.Instructions = "none"
+	operate(t, c, "install")
+
+	project2 := filepath.Join(t.TempDir(), "project2")
+	if err := os.MkdirAll(project2, 0755); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	stderr.Reset()
+	// Accept defaults: codex, skip local skill (n), inject AGENTS.md (y).
+	code = RunInitWithHome(c.Home, project2, strings.NewReader("codex\n\n\n"), &out, &stderr)
+	if code != 0 {
+		t.Fatalf("second RunInitWithHome failed (%d): %s\n%s", code, stderr.String(), out.String())
+	}
+	if !strings.Contains(out.String(), "already installed at user level") {
+		t.Fatalf("expected user-level skill hint in output:\n%s", out.String())
+	}
+	if exists(filepath.Join(project2, ".agents", "skills", "igotit", "SKILL.md")) {
+		t.Fatal("should not have installed local skill when user accepted default N")
+	}
+	if !strings.Contains(get(t, filepath.Join(project2, "AGENTS.md")), start) {
+		t.Fatal("missing AGENTS.md block in second project")
+	}
+}
+
+func TestRegisterEngine(t *testing.T) {
+	c, _ := fixture(t)
+	binary := "igi"
+	if c.OS == "windows" {
+		binary += ".exe"
+	}
+	put(t, filepath.Join(c.Bin, binary), "fake-igi-binary")
+	var out, stderr bytes.Buffer
+	code := RegisterEngine(c.Home, &out, &stderr)
+	if code != 0 {
+		t.Fatalf("RegisterEngine failed (%d): %s", code, stderr.String())
+	}
+	if !strings.Contains(out.String(), "igi init") {
+		t.Fatalf("expected igi init next-step message, got: %s", out.String())
+	}
+	s, err := loadState(filepath.Join(c.Data, "install.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Entries[filepath.Join(c.Bin, binary)].Kind != "engine" {
+		t.Fatalf("engine not recorded in receipt: %+v", s.Entries)
+	}
+}
+
 func TestScopePrerequisitesAndPartialUninstall(t *testing.T) {
 	c, files := fixture(t)
 	c.Scope = "project"

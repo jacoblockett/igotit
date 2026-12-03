@@ -17,7 +17,7 @@ Do not claim that installing this skill alone installed the engine or persistent
 ## Start or resume
 
 1. Identify the active project root from the agent's workspace or repository. Reuse an existing ancestor `.igi/` store. Never initialize the home directory, drive root, or an unrelated parent merely because the agent started there. Ask for the project location if it is ambiguous.
-2. If the project has no `.igi/`, run `igi init` in its root automatically. This creates empty memory; it does not scan or summarize the project.
+2. If the project has no `.igi/`, run `igi init --quiet` in its root automatically. This creates empty memory; it does not scan or summarize the project.
 3. Run `igi brief` (and `igi stats` to see mapped coverage and active tags) before exploring the project. Query `igi find` (by text, `--kind`, `--tag`, `--status`, or `--active`) and `igi ctx` / `igi show` **before** broad codebase greps or full-file reads. An empty memory store is normal on first use: record useful context as the work progresses.
 
 ## While working

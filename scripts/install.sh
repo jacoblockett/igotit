@@ -3,6 +3,7 @@ set -eu
 
 REPO="${IGOTIT_REPO:-jacoblockett/igotit}"
 TAG="${IGOTIT_VERSION:-v1.0.0}"
+BIN_DIR="${HOME}/.local/bin"
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -15,6 +16,16 @@ sha256_file() {
   fi
 }
 
+install_binary() {
+  src="$1"
+  mkdir -p "$BIN_DIR"
+  tmp="${BIN_DIR}/.igi-install-$$"
+  cp "$src" "$tmp"
+  chmod 0755 "$tmp"
+  mv -f "$tmp" "${BIN_DIR}/igi"
+  "${BIN_DIR}/igi" setup register-engine
+}
+
 # Support running directly from an extracted release archive.
 if [ -n "${0:-}" ] && [ -f "$0" ]; then
   script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -25,7 +36,8 @@ if [ -n "${0:-}" ] && [ -f "$0" ]; then
       echo 'igi checksum mismatch. Re-extract a complete trusted release archive.' >&2
       exit 1
     fi
-    exec "$script_dir/igi" setup "$@" --package "$script_dir"
+    install_binary "$script_dir/igi"
+    exit 0
   fi
 fi
 
@@ -60,11 +72,4 @@ fi
 
 mkdir -p "${tmpdir}/pkg"
 tar -xzf "${tmpdir}/${archive}" -C "${tmpdir}/pkg"
-
-if [ $# -eq 0 ] && [ -r /dev/tty ]; then
-  "${tmpdir}/pkg/igi" setup install --package "${tmpdir}/pkg" </dev/tty
-elif [ $# -eq 0 ]; then
-  "${tmpdir}/pkg/igi" setup install --package "${tmpdir}/pkg" --yes
-else
-  "${tmpdir}/pkg/igi" setup "$@" --package "${tmpdir}/pkg"
-fi
+install_binary "${tmpdir}/pkg/igi"

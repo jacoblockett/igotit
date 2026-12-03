@@ -2,6 +2,19 @@ $ErrorActionPreference = 'Stop'
 
 $repo = if ($env:IGOTIT_REPO) { $env:IGOTIT_REPO } else { 'jacoblockett/igotit' }
 $tag = if ($env:IGOTIT_VERSION) { $env:IGOTIT_VERSION } else { 'v1.0.0' }
+$localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }
+$binDir = Join-Path $localAppData 'Programs\igotit\bin'
+
+function Install-IgiBinary {
+    param([string]$SourceExe)
+    New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+    $destExe = Join-Path $binDir 'igi.exe'
+    Copy-Item -LiteralPath $SourceExe -Destination $destExe -Force
+    & $destExe setup register-engine
+    if ($LASTEXITCODE -ne 0) {
+        throw "igi setup register-engine exited with code $LASTEXITCODE"
+    }
+}
 
 # Support running directly from an extracted release archive.
 if ($PSScriptRoot) {
@@ -13,12 +26,8 @@ if ($PSScriptRoot) {
             (Get-FileHash -LiteralPath $localIgi -Algorithm SHA256).Hash.ToLowerInvariant() -ne $checks[0].Substring(0, 64)) {
             throw 'igi.exe checksum mismatch. Re-extract a complete trusted release archive.'
         }
-        if ($args.Count -eq 0) {
-            & $localIgi setup install --package $PSScriptRoot
-        } else {
-            & $localIgi setup @args --package $PSScriptRoot
-        }
-        exit $LASTEXITCODE
+        Install-IgiBinary -SourceExe $localIgi
+        exit 0
     }
 }
 
@@ -52,11 +61,7 @@ try {
 
     $pkg = Join-Path $tmp 'pkg'
     Expand-Archive -LiteralPath $archivePath -DestinationPath $pkg -Force
-    $igi = Join-Path $pkg 'igi.exe'
-    & $igi setup install --package $pkg
-    if ($LASTEXITCODE -ne 0) {
-        throw "igotit setup exited with code $LASTEXITCODE"
-    }
+    Install-IgiBinary -SourceExe (Join-Path $pkg 'igi.exe')
 } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

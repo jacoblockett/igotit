@@ -16,7 +16,7 @@ import (
 const help = `igi — local file, contract, knowledge and task graph
 
 Usage: igi <command> [arguments] [flags]
-  init                                      initialize project memory
+  init   [--quiet]                          initialize project memory (and optional setup)
   brief  [--budget 1000] [--json]
   ctx    <ID-or-relative-path> [--depth 2] [--budget 1500] [--json]
   find   [query] [--kind KIND] [--tag TAG[,TAG...]] [--status STATUS] [--active] [--budget 800] [--json]
@@ -48,13 +48,16 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 	}
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	asJSON, dryRun, withGit, warn, activeOnly := false, false, false, false, false
+	asJSON, dryRun, withGit, warn, activeOnly, quiet := false, false, false, false, false, false
 	budget, depth := 1500, 2
 	file, kind, tag, status := "", "", "", ""
 	if command != "init" {
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
 	}
 	switch command {
+	case "init":
+		fs.BoolVar(&quiet, "quiet", false, "skip interactive project setup")
+		fs.BoolVar(&quiet, "q", false, "skip interactive project setup")
 	case "brief":
 		fs.IntVar(&budget, "budget", 1000, "maximum output tokens")
 	case "ctx":
@@ -104,6 +107,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		}
 	}
 	if command == "init" {
+		_ = quiet
 		if err := validateInitDir(cwd); err != nil {
 			return inputError(err)
 		}

@@ -37,6 +37,16 @@ skills or instructions still need it. Cursor user rules require a manual step.
 
 func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
+	if len(args) > 0 && args[0] == "register-engine" {
+		fs := flag.NewFlagSet("register-engine", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		home := ""
+		fs.StringVar(&home, "home", "", "portable profile")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		return RegisterEngine(home, out, stderr)
+	}
 	if len(args) == 1 && args[0] == "--version" {
 		fmt.Fprintln(out, "igotit setup "+buildinfo.Tag)
 		return 0
