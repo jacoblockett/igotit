@@ -2,6 +2,7 @@
 
 > **Builder:** OpenAI Codex (Goal Mode)
 > **Consumers:** Harness-agnostic (any AI coding agent or human via CLI)
+> **Revision:** Installation and integration requirements were replaced by the user-approved public skill plan. Setup is separate from the engine. The original graph and storage contracts below remain applicable.
 > **License:** MIT. Corrected by the project owner; the original proprietary / `UNLICENSED` requirement was included by mistake.
 
 ---
@@ -148,7 +149,7 @@ All read commands default to terse plain text and support `--json`. Token estima
 
 | Command | Flags | Contract |
 | :--- | :--- | :--- |
-| `igi init` | `--skill`, `--agents-md` | **Bootstrap only.** Creates `.igi/` (`ledger.jsonl`, `.gitignore`, `cache.db`). `--skill` writes `.agents/skills/igi/SKILL.md`. `--agents-md` idempotently appends the boot snippet to `AGENTS.md` (marked with HTML comment delimiters `<!-- igi:start -->` / `<!-- igi:end -->`). |
+| `igi init` | None | Creates project memory only: `.igi/ledger.jsonl`, `.igi/.gitignore`, and `.igi/cache.db`. Skill installation and instruction add/remove belong to the separate installer. |
 | `igi brief` | `--budget 1000`, `--json` | **Session Boot.** Strict priority eviction order: (1) Pinned `active` nodes (never evicted unless single item exceeds budget), (2) `in_progress` tasks + their `RULED OUT` attempts, (3) `ready` tasks (`open` with zero unfinished `blocks` edges) sorted by `(priority ASC, id ASC)`, (4) `[STALE]` / `[MISSING]` file alerts. Active `d:` nodes with `supersedes` edges render a 1-line tombstone underneath. |
 | `igi ctx <target>` | `--depth 2`, `--budget 1500`, `--json` | **Pre-Edit Context.** Accepts node ID or raw relative path (auto-normalized to `f:<path>`). Strict priority order: (1) Clarifications (`k:` with `is`/`not` governing target or ancestor dirs), (2) Warnings (`warns` edges + `[PRIOR_CODE]` badge if target hash drifted), (3) Governing active `d:` nodes + tombstones, (4) Active `t:` nodes touching target (or `RULED OUT` attempts if target is a `t:`), (5) Target summary + 1..N hop neighbors with live `[STALE]`/`[MISSING]` badges. |
 | `igi find <query>` | `--kind`, `--tag`, `--budget 800`, `--json` | Sanitized FTS5 + tag search. Returns compact `ID [status]: title` lines only. Matches `aliases` and `not` text on `k:` nodes. |
@@ -185,40 +186,9 @@ One JSON object per line. Blank lines ignored.
 
 ---
 
-## 7. Embedded Assets (Verbatim)
+## 7. Public skill and setup
 
-Embed both files into the binary via `//go:embed`. Do not mix build instructions into these assets.
-
-### `EMBEDDED ASSET (VERBATIM): assets/SKILL.md`
-```markdown
----
-name: igi
-description: Use igi (.igi/) for cross-session project memory, tasks, decisions, clarifications, and file/contract context.
----
-
-# `igi` Workflow
-
-1. **Session Start:** Run `igi brief` first. Do not scan raw docs or directory trees before checking `igi brief`.
-2. **Pre-Edit:** Run `igi ctx <file-or-contract>` before editing code. Use `igi find <query>` and `igi show <id...>` for targeted lookups.
-3. **Mid-Debug:** If a non-trivial fix fails twice (or before ending/handing off a session), immediately record the dead end via `igi apply` (`{"op":"attempt",...}`).
-4. **Clarifications & Reversals:**
-   - When the user corrects a misunderstanding, record a `k:` node with `meta.is`, `meta.not`, and `meta.aliases`, linked via `governs` to the relevant file/dir/contract.
-   - When changing a decision, use `{"op":"supersede",...}` with a concise `reason`.
-   - When a solved bug reveals a durable trap, explicitly record a `k:` node linked via `warns`.
-5. **Pre-Handoff:** Before concluding a task or session, run `igi check --git` and reconcile all changes in a single `igi apply` call (use `{"op":"verify",...}` for minor edits that didn't change a file's role) until `igi check` exits `0`.
-```
-
-### `EMBEDDED ASSET (VERBATIM): assets/AGENTS_SNIPPET.md`
-```markdown
-<!-- igi:start -->
-## Project Memory (`igi`)
-This repository uses `igi` (`.igi/`) for cross-session memory, tasks, and codebase context.
-1. Start every session by running `igi brief`.
-2. Before editing a file, run `igi ctx <path>` to load governing decisions, clarifications, warnings, and contracts.
-3. Record failed debugging hypotheses immediately via `igi apply` (`attempt` op).
-4. Before finishing a task or ending a session, run `igi check --git` and reconcile state in one `igi apply` call.
-<!-- igi:end -->
-```
+The canonical skill is `skills/igi/SKILL.md`, with references and an instruction template beside it. These assets are distributed by the separate installer, not embedded into the graph engine. Setup supports user-wide skills by default, optional project skills, and opt-in instruction addition/removal at both scopes. The skill initializes memory automatically on first use in an identified project.
 
 ---
 
@@ -228,7 +198,7 @@ Codex Goal Mode is complete **only** when `go test -race ./... && CGO_ENABLED=0 
 
 | # | Given | When | Then |
 | :--- | :--- | :--- | :--- |
-| 1 | Fresh temp dir | `igi init --skill --agents-md` (run twice) | Creates `.igi/ledger.jsonl`, `.igi/cache.db`, `.igi/.gitignore`, `.agents/skills/igi/SKILL.md`; `AGENTS.md` contains the snippet exactly once (idempotent). |
+| 1 | Fresh temp dir | `igi init` (run twice) | Creates `.igi/ledger.jsonl`, `.igi/cache.db`, `.igi/.gitignore`; leaves skills and agent instructions untouched. Separate setup tests cover skill installation and idempotent instruction add/remove. |
 | 2 | Populated graph | Delete `.igi/cache.db`, run `igi brief` | `cache.db` rebuilds automatically from `ledger.jsonl`; output matches pre-delete state identically. |
 | 3 | NDJSON batch with 1 invalid line (line 3) | `igi apply` | Exits `2`, stderr names line `3`, neither `ledger.jsonl` nor `cache.db` is mutated. |
 | 4 | Windows/relative paths (`apps\web\a.ts`, `./apps/web/a.ts`, `../escape.go`) | `igi apply` / `igi ctx` | Valid paths normalize to `f:apps/web/a.ts`; `../escape.go` fails with exit `2`. |

@@ -1,7 +1,6 @@
 package igi
 
 import (
-	"embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -12,13 +11,12 @@ import (
 	"strings"
 )
 
-//go:embed assets/SKILL.md assets/AGENTS_SNIPPET.md
-var assets embed.FS
+const Version = "1.0.0"
 
 const help = `igi — local file, contract, knowledge and task graph
 
 Usage: igi <command> [arguments] [flags]
-  init   [--skill] [--agents-md]
+  init                                      initialize project memory
   brief  [--budget 1000] [--json]
   ctx    <ID-or-relative-path> [--depth 2] [--budget 1500] [--json]
   find   <query> [--kind KIND] [--tag TAG] [--budget 800] [--json]
@@ -34,6 +32,10 @@ Paths and attempt evidence are relative to the .igi project root.
 func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 	runtimeError := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
 	inputError := func(err error) int { fmt.Fprintln(stderr, err); return 2 }
+	if len(args) == 1 && (args[0] == "--version" || args[0] == "version") {
+		fmt.Fprintln(out, "igi v"+Version)
+		return 0
+	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprint(out, help)
 		return 0
@@ -44,16 +46,13 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 	}
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	asJSON, skill, agents, dryRun, withGit, warn := false, false, false, false, false, false
+	asJSON, dryRun, withGit, warn := false, false, false, false
 	budget, depth := 1500, 2
 	file, kind, tag := "", "", ""
 	if command != "init" {
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
 	}
 	switch command {
-	case "init":
-		fs.BoolVar(&skill, "skill", false, "install igi skill")
-		fs.BoolVar(&agents, "agents-md", false, "install AGENTS.md snippet")
 	case "brief":
 		fs.IntVar(&budget, "budget", 1000, "maximum output tokens")
 	case "ctx":
@@ -98,7 +97,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		}
 	}
 	if command == "init" {
-		if err := initialize(cwd, skill, agents); err != nil {
+		if err := initialize(cwd); err != nil {
 			return runtimeError(err)
 		}
 		fmt.Fprintln(out, "Initialized .igi/")
@@ -247,7 +246,7 @@ func parseFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 	return pos, nil
 }
 
-func initialize(cwd string, skill, agents bool) error {
+func initialize(cwd string) error {
 	root, err := filepath.Abs(cwd)
 	if err != nil {
 		return err
@@ -264,50 +263,5 @@ func initialize(cwd string, skill, agents bool) error {
 	if err := atomicWrite(filepath.Join(root, ".igi", ".gitignore"), ignore, 0644); err != nil {
 		return err
 	}
-	if err := s.ensureCache(); err != nil {
-		return err
-	}
-	if skill {
-		dir := filepath.Join(root, ".agents", "skills", "igi")
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			return err
-		}
-		b, _ := assets.ReadFile("assets/SKILL.md")
-		if err := atomicWrite(filepath.Join(dir, "SKILL.md"), b, 0644); err != nil {
-			return err
-		}
-	}
-	if agents {
-		name := filepath.Join(root, "AGENTS.md")
-		b, err := os.ReadFile(name)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		snippet, _ := assets.ReadFile("assets/AGENTS_SNIPPET.md")
-		text := string(b)
-		start, end := strings.Index(text, "<!-- igi:start -->"), strings.Index(text, "<!-- igi:end -->")
-		if start >= 0 {
-			if end < start {
-				return fmt.Errorf("AGENTS.md has unmatched igi markers")
-			}
-			text = text[:start] + string(snippet) + strings.TrimPrefix(text[end+len("<!-- igi:end -->"):], "\n")
-		} else {
-			if end >= 0 {
-				return fmt.Errorf("AGENTS.md has unmatched igi markers")
-			}
-			if len(text) > 0 && !strings.HasSuffix(text, "\n") {
-				text += "\n"
-			}
-			if len(text) > 0 {
-				text += "\n"
-			}
-			text += string(snippet)
-		}
-		if text != string(b) {
-			if err := atomicWrite(name, []byte(text), 0644); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return s.ensureCache()
 }

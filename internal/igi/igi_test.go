@@ -69,26 +69,20 @@ func TestMatrix1Bootstrap(t *testing.T) {
 	root := t.TempDir()
 	put(t, root, "AGENTS.md", "# Existing instructions\n")
 	for range 2 {
-		run(t, root, "", 0, "init", "--skill", "--agents-md")
+		run(t, root, "", 0, "init")
 	}
-	for _, p := range []string{".igi/ledger.jsonl", ".igi/cache.db", ".igi/.gitignore", ".agents/skills/igi/SKILL.md"} {
+	for _, p := range []string{".igi/ledger.jsonl", ".igi/cache.db", ".igi/.gitignore"} {
 		read(t, filepath.Join(root, filepath.FromSlash(p)))
 	}
-	agents := string(read(t, filepath.Join(root, "AGENTS.md")))
-	if strings.Count(agents, "<!-- igi:start -->") != 1 || strings.Count(agents, "<!-- igi:end -->") != 1 {
-		t.Fatal(agents)
+	if got := string(read(t, filepath.Join(root, "AGENTS.md"))); got != "# Existing instructions\n" {
+		t.Fatal("engine modified instructions", got)
 	}
-	for _, name := range []string{"SKILL.md", "AGENTS_SNIPPET.md"} {
-		want, _ := assets.ReadFile("assets/" + name)
-		if name == "SKILL.md" {
-			got := read(t, filepath.Join(root, ".agents", "skills", "igi", name))
-			if !bytes.Equal(got, want) {
-				t.Fatal("skill differs from embedded asset")
-			}
-		} else {
-			has(t, agents, string(want), "# Existing instructions")
-		}
+	if _, err := os.Stat(filepath.Join(root, ".agents")); !os.IsNotExist(err) {
+		t.Fatal("engine installed a skill")
 	}
+	run(t, root, "", 2, "init", "--skill")
+	run(t, root, "", 2, "init", "--agents-md")
+	has(t, run(t, root, "", 0, "--version"), "igi v1.0.0")
 	ignore := string(read(t, filepath.Join(root, ".igi", ".gitignore")))
 	has(t, ignore, "cache.db\n", "cache.db-wal\n", "cache.db-shm\n", ".lock\n")
 }

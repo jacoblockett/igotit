@@ -217,25 +217,6 @@ func TestSymlinkEscape(t *testing.T) {
 	run(t, root, `{"op":"upsert","id":"f:escape/secret.txt","title":"Escape"}`, 2, "apply")
 }
 
-func TestEmbeddedAssetsMatchSpecification(t *testing.T) {
-	spec := string(read(t, filepath.Join("..", "..", "docs", "specification.md")))
-	for _, name := range []string{"SKILL.md", "AGENTS_SNIPPET.md"} {
-		marker := "### `EMBEDDED ASSET (VERBATIM): assets/" + name + "`\n```markdown\n"
-		_, after, ok := strings.Cut(strings.ReplaceAll(spec, "\r\n", "\n"), marker)
-		if !ok {
-			t.Fatal("missing asset in spec", name)
-		}
-		want, _, ok := strings.Cut(after, "```\n")
-		if !ok {
-			t.Fatal("unterminated asset", name)
-		}
-		got, _ := assets.ReadFile("assets/" + name)
-		if strings.ReplaceAll(string(got), "\r\n", "\n") != want {
-			t.Fatal("asset differs from spec", name)
-		}
-	}
-}
-
 func TestCLIFlagsAndFileInput(t *testing.T) {
 	root := fresh(t)
 	for _, args := range [][]string{{"unknown"}, {"brief", "extra"}, {"brief", "--wat"}, {"ctx"}, {"show"}, {"ctx", "a.go", "--depth", "-1"}, {"brief", "--budget", "0"}, {"find", "query", "--kind", "wat"}, {"apply", "--file"}} {
