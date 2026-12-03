@@ -5,6 +5,7 @@ import (
 	"igotit/internal/igotit"
 	"igotit/internal/setup"
 	"os"
+	"strings"
 )
 
 func main() {
@@ -33,21 +34,38 @@ func main() {
 	if code != 0 {
 		os.Exit(code)
 	}
-	if len(args) > 0 && args[0] == "init" && isInteractiveInit(args[1:]) {
-		os.Exit(setup.RunInit(cwd, os.Stdin, os.Stdout, os.Stderr))
+	if initArgs, ok := extractInitArgs(args); ok {
+		os.Exit(setup.RunInit(cwd, initArgs, os.Stdout, os.Stderr))
 	}
 	os.Exit(0)
 }
 
-func isInteractiveInit(args []string) bool {
-	for _, a := range args {
-		if a == "--quiet" || a == "-q" || a == "--help" || a == "-h" {
-			return false
+func extractInitArgs(args []string) ([]string, bool) {
+	// Support both `igotit init ...` and `igotit --path PATH init ...`.
+	var forwarded []string
+	found := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !found {
+			if a == "--path" && i+1 < len(args) {
+				forwarded = append(forwarded, a, args[i+1])
+				i++
+				continue
+			}
+			if strings.HasPrefix(a, "--path=") {
+				forwarded = append(forwarded, a)
+				continue
+			}
+			if a == "init" {
+				found = true
+				continue
+			}
+			return nil, false
 		}
+		if a == "--help" || a == "-h" {
+			return nil, false
+		}
+		forwarded = append(forwarded, a)
 	}
-	info, err := os.Stdin.Stat()
-	if err != nil {
-		return false
-	}
-	return info.Mode()&os.ModeCharDevice != 0
+	return forwarded, found
 }

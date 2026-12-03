@@ -46,7 +46,7 @@ func encodeReport(items []Item, omitted []Omission, asJSON bool) []byte {
 		for _, o := range omitted {
 			parts = append(parts, fmt.Sprintf("%d %s", o.Count, o.Category))
 		}
-		fmt.Fprintf(&b, "[omitted: %s â€” raise --budget or use igotit find]\n", strings.Join(parts, ", "))
+		fmt.Fprintf(&b, "[omitted: %s -- raise --budget or use igotit search]\n", strings.Join(parts, ", "))
 	}
 	return []byte(b.String())
 }

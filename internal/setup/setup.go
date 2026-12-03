@@ -3,7 +3,6 @@
 package setup
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -130,19 +129,6 @@ func DetectAgents(c Config) []string {
 		}
 	}
 	return out
-}
-
-// HasUserSkill reports whether every selected agent already has the igotit skill at user scope.
-func HasUserSkill(c Config, agents []string) bool {
-	if len(agents) == 0 {
-		return false
-	}
-	for _, a := range agents {
-		if !exists(filepath.Join(c.SkillDir(a, "user"), "SKILL.md")) {
-			return false
-		}
-	}
-	return true
 }
 
 func exists(name string) bool { _, err := os.Stat(name); return err == nil }
@@ -391,7 +377,7 @@ func stripBlock(before []byte) ([]byte, bool, error) {
 	return after, false, nil
 }
 
-func installSkills(c Config, agents []string, scope string, out io.Writer) error {
+func installSkills(c Config, agents []string, scope string, skipExisting bool, out io.Writer) error {
 	files, err := EmbeddedSkillFiles()
 	if err != nil {
 		return err
@@ -411,6 +397,10 @@ func installSkills(c Config, agents []string, scope string, out io.Writer) error
 			continue
 		}
 		written[dir] = true
+		if skipExisting && exists(filepath.Join(dir, "SKILL.md")) {
+			fmt.Fprintf(out, "  skill (already installed): %s\n", dir)
+			continue
+		}
 		for _, rel := range keys {
 			dest := filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(rel, "skills/igotit/")))
 			if err := writeAtomic(dest, files[rel], 0644); err != nil {
@@ -428,7 +418,7 @@ func installSkills(c Config, agents []string, scope string, out io.Writer) error
 	return nil
 }
 
-func addAgentBlocks(c Config, agents []string, scope string, out io.Writer) error {
+func addAgentBlocks(c Config, agents []string, scope string, skipExisting bool, out io.Writer) error {
 	files, err := EmbeddedSkillFiles()
 	if err != nil {
 		return err
@@ -452,6 +442,14 @@ func addAgentBlocks(c Config, agents []string, scope string, out io.Writer) erro
 		before, err := os.ReadFile(target)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
+		}
+		if skipExisting {
+			if a, _, brErr := blockRange(before); brErr == nil && a >= 0 {
+				staged[target] = true
+				touched[target] = true
+				fmt.Fprintf(out, "  instructions (already present): %s\n", target)
+				continue
+			}
 		}
 		after, err := injectBlock(before, prefix, body)
 		if err != nil {
@@ -527,7 +525,7 @@ func parseAgents(raw string, c Config) ([]string, error) {
 		if len(detected) > 0 {
 			return detected, nil
 		}
-		return append([]string{}, Agents...), nil
+		return []string{"codex"}, nil
 	}
 	if strings.EqualFold(raw, "all") {
 		return append([]string{}, Agents...), nil
@@ -630,11 +628,11 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 	}
 	if add {
 		if withSkill {
-			if err := installSkills(c, agents, scope, out); err != nil {
+			if err := installSkills(c, agents, scope, false, out); err != nil {
 				return fail(err)
 			}
 		}
-		if err := addAgentBlocks(c, agents, scope, out); err != nil {
+		if err := addAgentBlocks(c, agents, scope, false, out); err != nil {
 			return fail(err)
 		}
 	} else {
@@ -645,90 +643,62 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 	return 0
 }
 
-// RunInit runs interactive project onboarding after `igotit init` creates `.igotit/`.
-func RunInit(project string, in io.Reader, out, stderr io.Writer) int {
-	return RunInitWithHome("", project, in, out, stderr)
+// RunInit installs the skill file and agent instruction block after `igotit init`
+// creates `.igotit/`. Completely non-interactive.
+func RunInit(cwd string, args []string, out, stderr io.Writer) int {
+	return runInitWithHome(cwd, "", args, out, stderr)
 }
 
-func RunInitWithHome(home, project string, in io.Reader, out, stderr io.Writer) int {
+func runInitWithHome(cwd, home string, args []string, out, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 1 }
+	inputFail := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 2 }
+
+	fs := pflag.NewFlagSet("init", pflag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var noSkill, noAgents, userScope bool
+	var agentList, pathOverride string
+	fs.BoolVar(&noSkill, "no-skill-file", false, "skip installing the igotit skill file")
+	fs.BoolVar(&noAgents, "no-agents-file", false, "skip injecting the igotit agent instructions block")
+	fs.BoolVar(&userScope, "user", false, "install skill file and agent instructions at user scope")
+	fs.StringVar(&agentList, "agents", "", "comma-separated agents or 'all' (defaults to detected)")
+	fs.StringVar(&pathOverride, "path", "", "project root or .igotit directory")
+	if err := fs.Parse(args); err != nil {
+		return inputFail(err)
+	}
+	if noSkill && noAgents {
+		return 0
+	}
+	project := cwd
+	if pathOverride != "" {
+		if !filepath.IsAbs(pathOverride) {
+			pathOverride = filepath.Join(cwd, pathOverride)
+		}
+		project = pathOverride
+		if filepath.Base(project) == ".igotit" {
+			project = filepath.Dir(project)
+		}
+	}
 	c, err := Defaults(home, project)
 	if err != nil {
 		return fail(err)
 	}
-	reader := bufio.NewReader(in)
-	ask := func(label, fallback string) (string, error) {
-		fmt.Fprintf(out, "%s [%s]: ", label, fallback)
-		s, err := reader.ReadString('\n')
-		if err != nil && err != io.EOF {
-			return "", err
-		}
-		s = strings.TrimSpace(s)
-		if s == "" {
-			return fallback, nil
-		}
-		return s, nil
+	scope := "project"
+	if userScope {
+		scope = "user"
+	} else if err := validProject(c); err != nil {
+		return inputFail(err)
 	}
-	detected := DetectAgents(c)
-	defaultAgents := "all"
-	if len(detected) > 0 {
-		defaultAgents = strings.Join(detected, ",")
-		fmt.Fprintf(out, "Detected agents: %s\n", defaultAgents)
-	}
-	agentInput, err := ask("Agents to configure (comma-separated, 'all', or 'none')", defaultAgents)
+	agents, err := parseAgents(agentList, c)
 	if err != nil {
-		return fail(err)
+		return inputFail(err)
 	}
-	if strings.EqualFold(agentInput, "none") || strings.EqualFold(agentInput, "skip") {
-		return 0
-	}
-	selected, err := parseAgents(agentInput, c)
-	if err != nil {
-		return fail(err)
-	}
-
-	skillScope := ""
-	if HasUserSkill(c, selected) {
-		ans, err := ask("Install igotit skill locally in this project? (optional â€” already installed at user level) y/N", "n")
-		if err != nil {
-			return fail(err)
-		}
-		if strings.EqualFold(ans, "y") || strings.EqualFold(ans, "yes") {
-			skillScope = "project"
-		}
-	} else {
-		fmt.Fprintln(out, "Install the igotit skill:")
-		fmt.Fprintln(out, "  1) Locally in this project")
-		fmt.Fprintln(out, "  2) Globally at user level")
-		fmt.Fprintln(out, "  3) Skip")
-		ans, err := ask("Choice (1/2/3)", "1")
-		if err != nil {
-			return fail(err)
-		}
-		switch strings.ToLower(ans) {
-		case "1", "project", "local":
-			skillScope = "project"
-		case "2", "user", "global":
-			skillScope = "user"
-		case "3", "skip", "none", "n", "no":
-			skillScope = ""
-		default:
-			return fail(fmt.Errorf("invalid choice %q", ans))
-		}
-	}
-
-	instrAns, err := ask("Inject igotit instructions into this project's AGENTS.md / agent rules? Y/n", "y")
-	if err != nil {
-		return fail(err)
-	}
-	wantInstructions := strings.EqualFold(instrAns, "y") || strings.EqualFold(instrAns, "yes")
-	if skillScope != "" {
-		if err := installSkills(c, selected, skillScope, out); err != nil {
+	if !noSkill {
+		if err := installSkills(c, agents, scope, userScope, out); err != nil {
 			return fail(err)
 		}
 	}
-	if wantInstructions {
-		if err := addAgentBlocks(c, selected, "project", out); err != nil {
+	if !noAgents {
+		if err := addAgentBlocks(c, agents, scope, userScope, out); err != nil {
 			return fail(err)
 		}
 	}

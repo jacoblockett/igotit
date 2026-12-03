@@ -16,7 +16,7 @@ Use `igotit --help`, `igotit <command> --help`, or `igotit -v` / `igotit --versi
 
 | Command | Purpose |
 | --- | --- |
-| `init [--quiet]` | Initialize `.igotit/` and optionally configure project agents. |
+| `init [--no-skill-file] [--no-agents-file] [--user]` | Initialize `.igotit/`, skill file, and agent instructions. |
 | `add-agents [--agents LIST] [--scope project\|user] [--skill]` | Inject `igotit` instructions into agent files. |
 | `remove-agents [--agents LIST] [--scope project\|user]` | Remove injected `igotit` instructions from agent files. |
 | `create file <PATH> <TITLE> ...` | Track a file or directory node. |

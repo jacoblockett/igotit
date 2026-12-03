@@ -12,13 +12,13 @@ If `igotit --version` fails, read `assets/engine-path.txt` if present and run th
 ## Start or resume
 
 1. Identify the active project root. Reuse an existing ancestor `.igotit/` store. Never initialize the home directory, drive root, or an unrelated parent. Ask if the project root is ambiguous.
-2. If the project has no `.igotit/`, run `igotit init --quiet` in its root.
+2. If the project has no `.igotit/`, run `igotit init --no-skill-file --no-agents-file` in its root.
 3. Run `igotit brief` (and `igotit status` to see mapped coverage and active tags) before exploring. Query `igotit search`, `igotit get`, `igotit context`, and `igotit show` before broad codebase greps or full-file reads.
 
 ## While working
 
 - Before editing a file, contract, or task, run `igotit context <path-or-id>`.
-- Record files (`--exports`, `--lines`, `--body`), contracts, decisions, knowledge, and tasks with `igotit create`, `igotit set`, `igotit tag`, and `igotit relate` â€” or use `igotit batch` (NDJSON stdin) when applying multiple updates atomically in one call.
+- Record files (`--exports`, `--lines`, `--body`), contracts, decisions, knowledge, and tasks with `igotit create`, `igotit set`, `igotit tag`, and `igotit relate`, or use `igotit batch` (NDJSON stdin) when applying multiple updates atomically in one call.
 - Connect related items across all node kinds with `igotit relate` (`touches`, `blocks`, `governs`, `warns`, `calls`, `handles`, `reads`, `writes`, `uses`, `relates`). Use `igotit tag <id> +tag -tag` to track items for follow-up.
 - Record a failed debugging approach with `igotit attempt` when a nontrivial fix fails twice or before handoff.
 - When corrected, record a knowledge node with `--is`, `--not`, and `--alias`, linked with `governs`.

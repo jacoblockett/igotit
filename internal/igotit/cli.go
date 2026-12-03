@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-const topHelp = `igotit â€” local knowledge, task, and codebase graph
+const topHelp = `igotit - local knowledge, task, and codebase graph
 
 Usage: igotit [--path PATH] <command> [arguments] [flags]
 
@@ -26,7 +26,7 @@ Global options:
   -h, --help      show help
 
 Project & agent integration:
-  init          initialize .igotit/ (and optionally configure agents)
+  init          initialize .igotit/, skill file, and agent instructions
   add-agents    inject igotit instructions into project agent files
   remove-agents remove injected igotit instructions from project agent files
 
@@ -153,9 +153,13 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 
 	switch command {
 	case "init":
-		fs, lp := newFlags("init", "igotit init [--quiet]")
-		var quiet bool
-		fs.BoolVarP(&quiet, "quiet", "q", false, "skip interactive agent setup")
+		fs, lp := newFlags("init", "igotit init [--no-skill-file] [--no-agents-file] [--user] [--agents LIST]")
+		var noSkill, noAgents, userScope bool
+		var agents string
+		fs.BoolVar(&noSkill, "no-skill-file", false, "skip installing the igotit skill file")
+		fs.BoolVar(&noAgents, "no-agents-file", false, "skip injecting the igotit agent instructions block")
+		fs.BoolVar(&userScope, "user", false, "install skill file and agent instructions at user scope")
+		fs.StringVar(&agents, "agents", "", "comma-separated agents or 'all' (defaults to detected)")
 		if helped, err := parse(fs, cmdArgs); helped {
 			return 0
 		} else if err != nil {
@@ -164,7 +168,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if fs.NArg() != 0 {
 			return inputError(fmt.Errorf("init takes no positional arguments"))
 		}
-		_ = quiet
+		_, _, _, _ = noSkill, noAgents, userScope, agents
 		base, err := resolveBase(*lp)
 		if err != nil {
 			return runtimeError(err)

@@ -41,10 +41,12 @@ cd your-project
 igotit init
 ```
 
-`igotit init` initializes project memory and prompts you to:
+`igotit init` initializes `.igotit/`, installs the `igotit` skill locally in the project, and injects the `igotit` instruction block into the project's `AGENTS.md` or agent-specific rule file.
 
-1. Install the `igotit` skill locally in the project or globally at the user level. If a user-level skill is already detected, local installation is noted as optional.
-2. Inject the `igotit` instruction block into your project's `AGENTS.md` or agent-specific rule file so your coding agents use `igotit` automatically.
+Optional flags:
+- `--no-skill-file` skips installing the skill file.
+- `--no-agents-file` skips injecting the agent instruction block.
+- `--user` installs the skill file and agent instruction block at user scope (recognizing any existing user-scope installation).
 
 Supported agents: Codex, Claude Code, Cursor, OpenCode, Gemini CLI, and Antigravity.
 
