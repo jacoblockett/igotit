@@ -5,18 +5,32 @@ $tag = if ($env:IGOTIT_VERSION) { $env:IGOTIT_VERSION } else { 'v1.0.0' }
 $localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }
 $binDir = Join-Path $localAppData 'Programs\igotit\bin'
 
+function Add-ToUserPath {
+    param([string]$Dir)
+    $current = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $parts = @()
+    if ($current) {
+        $parts = @($current -split ';' | Where-Object { $_ -ne '' })
+    }
+    foreach ($p in $parts) {
+        if ($p.TrimEnd('\', '/').Equals($Dir.TrimEnd('\', '/'), [System.StringComparison]::OrdinalIgnoreCase)) {
+            return
+        }
+    }
+    $parts += $Dir
+    [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), 'User')
+}
+
 function Install-IgiBinary {
     param([string]$SourceExe)
     New-Item -ItemType Directory -Path $binDir -Force | Out-Null
     $destExe = Join-Path $binDir 'igi.exe'
     Copy-Item -LiteralPath $SourceExe -Destination $destExe -Force
-    & $destExe setup register-engine
-    if ($LASTEXITCODE -ne 0) {
-        throw "igi setup register-engine exited with code $LASTEXITCODE"
-    }
+    Add-ToUserPath -Dir $binDir
+    Write-Host "Installed igi to $destExe"
+    Write-Host "Restart your terminal, then run 'igi init' inside your project."
 }
 
-# Support running directly from an extracted release archive.
 if ($PSScriptRoot) {
     $localIgi = Join-Path $PSScriptRoot 'igi.exe'
     $localSums = Join-Path $PSScriptRoot 'checksums.txt'

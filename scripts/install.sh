@@ -16,6 +16,20 @@ sha256_file() {
   fi
 }
 
+add_to_path() {
+  case ":${PATH}:" in
+    *":${BIN_DIR}:"*) return 0 ;;
+  esac
+  profile="${HOME}/.profile"
+  case "${SHELL:-}" in
+    */zsh) profile="${HOME}/.zshrc" ;;
+    */bash) profile="${HOME}/.bashrc" ;;
+  esac
+  if [ ! -f "$profile" ] || ! grep -Fq "$BIN_DIR" "$profile" 2>/dev/null; then
+    printf '\nexport PATH="%s:$PATH"\n' "$BIN_DIR" >> "$profile"
+  fi
+}
+
 install_binary() {
   src="$1"
   mkdir -p "$BIN_DIR"
@@ -23,10 +37,11 @@ install_binary() {
   cp "$src" "$tmp"
   chmod 0755 "$tmp"
   mv -f "$tmp" "${BIN_DIR}/igi"
-  "${BIN_DIR}/igi" setup register-engine
+  add_to_path
+  echo "Installed igi to ${BIN_DIR}/igi"
+  echo "Restart your terminal, then run 'igi init' inside your project."
 }
 
-# Support running directly from an extracted release archive.
 if [ -n "${0:-}" ] && [ -f "$0" ]; then
   script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
   if [ -x "$script_dir/igi" ] && [ -f "$script_dir/checksums.txt" ]; then

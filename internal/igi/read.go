@@ -574,6 +574,59 @@ func (s *Store) find(query, kind, tag, status string, activeOnly bool) ([]Item, 
 	return items, rows.Err()
 }
 
+func (s *Store) listNodes(kind, tag, status string, readyOnly, includeAll bool) ([]Item, error) {
+	g := s.Graph
+	idx := g.index()
+	var wantTags []string
+	if tag != "" {
+		for _, t := range strings.Split(tag, ",") {
+			if t = strings.TrimSpace(t); t != "" {
+				wantTags = append(wantTags, t)
+			}
+		}
+	}
+	nodes := []*Node{}
+	for _, n := range g.sortedNodes() {
+		if kind != "" && n.Kind != kind {
+			continue
+		}
+		if status != "" {
+			if n.Status != status {
+				continue
+			}
+		} else if !includeAll && !live(n) {
+			continue
+		}
+		if readyOnly && !g.ready(idx, n) {
+			continue
+		}
+		matchedTags := true
+		for _, wt := range wantTags {
+			if !contains(n.Tags, wt) {
+				matchedTags = false
+				break
+			}
+		}
+		if !matchedTags {
+			continue
+		}
+		nodes = append(nodes, n)
+	}
+	if readyOnly || kind == "task" {
+		sort.Slice(nodes, func(i, j int) bool {
+			if nodes[i].Priority != nodes[j].Priority {
+				return nodes[i].Priority < nodes[j].Priority
+			}
+			return nodes[i].ID < nodes[j].ID
+		})
+	}
+	items := make([]Item, 0, len(nodes))
+	for _, n := range nodes {
+		items = append(items, Item{Category: "matches", ID: n.ID, Text: summary(n)})
+	}
+	return items, nil
+}
+
 func (s *Store) stats() ([]Item, error) {
 	g := s.Graph
 	idx := g.index()

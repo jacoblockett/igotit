@@ -52,7 +52,7 @@ func build(out string, targets []string, tag string) error {
 	}
 	defer os.RemoveAll(tmp)
 	base := map[string][]byte{}
-	for _, name := range []string{"LICENSE", "README.md", "docs/setup.md"} {
+	for _, name := range []string{"LICENSE", "README.md"} {
 		b, err := os.ReadFile(name)
 		if err != nil {
 			return err

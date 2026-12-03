@@ -30,7 +30,7 @@ func fresh(t *testing.T) string {
 	run(t, root, "", 0, "init")
 	return root
 }
-func apply(t *testing.T, root, batch string) { t.Helper(); run(t, root, batch, 0, "apply") }
+func apply(t *testing.T, root, batch string) { t.Helper(); run(t, root, batch, 0, "batch") }
 func put(t *testing.T, root, name, body string) {
 	t.Helper()
 	p := filepath.Join(root, filepath.FromSlash(name))
@@ -134,20 +134,20 @@ func TestMatrix3InvalidBatchIsAtomic(t *testing.T) {
 	ledger := read(t, filepath.Join(root, ".igi", "ledger.jsonl"))
 	cache := read(t, filepath.Join(root, ".igi", "cache.db"))
 	batch := "{\"op\":\"upsert\",\"id\":\"t:ok\",\"title\":\"Valid\"}\n\n{\"op\":\"upsert\",\"id\":\"t:bad\",\"status\":\"bogus\"}\n"
-	has(t, run(t, root, batch, 2, "apply"), "line 3:")
+	has(t, run(t, root, batch, 2, "batch"), "line 3:")
 	if !bytes.Equal(ledger, read(t, filepath.Join(root, ".igi", "ledger.jsonl"))) || !bytes.Equal(cache, read(t, filepath.Join(root, ".igi", "cache.db"))) {
 		t.Fatal("invalid batch mutated state")
 	}
 	// A stale cache must also remain byte-for-byte unchanged on invalid input.
 	put(t, root, ".igi/ledger.jsonl", string(ledger)+"\n")
-	has(t, run(t, root, batch, 2, "apply"), "line 3:")
+	has(t, run(t, root, batch, 2, "batch"), "line 3:")
 	if !bytes.Equal(cache, read(t, filepath.Join(root, ".igi", "cache.db"))) {
 		t.Fatal("invalid batch repaired cache")
 	}
 	if err := os.Remove(filepath.Join(root, ".igi", "cache.db")); err != nil {
 		t.Fatal(err)
 	}
-	run(t, root, batch, 2, "apply")
+	run(t, root, batch, 2, "batch")
 	if _, err := os.Stat(filepath.Join(root, ".igi", "cache.db")); !os.IsNotExist(err) {
 		t.Fatal("invalid batch created cache")
 	}
@@ -158,15 +158,15 @@ func TestMatrix4Paths(t *testing.T) {
 	put(t, root, "apps/web/a.ts", "export const a = 1;")
 	apply(t, root, `{"op":"upsert","id":"f:apps\\web\\a.ts","title":"Web entry"}`)
 	for _, p := range []string{`apps\web\a.ts`, "./apps/web/a.ts", "f:apps/web/a.ts"} {
-		has(t, run(t, root, "", 0, "ctx", p), "f:apps/web/a.ts")
+		has(t, run(t, root, "", 0, "context", p), "f:apps/web/a.ts")
 	}
 	for _, p := range []string{"../escape.go", "a/../escape.go", `C:\escape.go`, "/tmp/escape", `\\server\share\a`} {
-		run(t, root, "", 2, "ctx", p)
+		run(t, root, "", 2, "context", p)
 		b, _ := json.Marshal(map[string]any{"op": "upsert", "id": "f:" + p, "title": "Escape"})
-		run(t, root, string(b), 2, "apply")
+		run(t, root, string(b), 2, "batch")
 	}
 	sub := filepath.Join(root, "apps", "web")
-	has(t, run(t, sub, "", 0, "ctx", "apps/web/a.ts"), "Web entry")
+	has(t, run(t, sub, "", 0, "context", "apps/web/a.ts"), "Web entry")
 }
 
 func TestMatrix5DirectoryBoundary(t *testing.T) {
@@ -175,9 +175,9 @@ func TestMatrix5DirectoryBoundary(t *testing.T) {
 {"op":"upsert","id":"d:web-rule","title":"Web governing rule"}
 {"op":"edge","src":"d:web-rule","rel":"governs","dst":"f:apps/web/"}`)
 	for _, p := range []string{"apps/web/a.ts", "apps/web/sub/b.ts"} {
-		has(t, run(t, root, "", 0, "ctx", p), "d:web-rule")
+		has(t, run(t, root, "", 0, "context", p), "d:web-rule")
 	}
-	lacks(t, run(t, root, "", 0, "ctx", "apps/webhook/a.ts"), "d:web-rule")
+	lacks(t, run(t, root, "", 0, "context", "apps/webhook/a.ts"), "d:web-rule")
 }
 
 func TestMatrix6Supersede(t *testing.T) {
@@ -187,14 +187,14 @@ func TestMatrix6Supersede(t *testing.T) {
 {"op":"supersede","id":"d:new","replaces":"d:old","title":"New approach","reason":"Avoid races","pinned":true}
 {"op":"edge","src":"d:new","rel":"governs","dst":"f:a.go"}
 {"op":"edge","src":"d:old","rel":"governs","dst":"f:a.go"}`)
-	for _, args := range [][]string{{"brief"}, {"ctx", "a.go"}} {
+	for _, args := range [][]string{{"brief"}, {"context", "a.go"}} {
 		out := run(t, root, "", 0, args...)
 		has(t, out, "d:new [active]", "supersedes d:old: Avoid races")
 		lacks(t, out, "d:old [superseded]", "Old approach")
 	}
 	apply(t, root, `{"op":"upsert","id":"d:new","pinned":false}`)
 	has(t, run(t, root, "", 0, "brief"), "supersedes d:old")
-	run(t, root, `{"op":"supersede","id":"d:fail","replaces":"d:old","title":"Fail"}`, 2, "apply")
+	run(t, root, `{"op":"supersede","id":"d:fail","replaces":"d:old","title":"Fail"}`, 2, "batch")
 }
 
 func TestMatrix7FTSSanitization(t *testing.T) {
@@ -202,14 +202,14 @@ func TestMatrix7FTSSanitization(t *testing.T) {
 	apply(t, root, `{"op":"upsert","id":"k:term","title":"Legacy Vote Offset","meta":{"is":"Pre-migration integer offset","not":"Archived votes table","aliases":["wrong_term"]},"tags":["votes"]}
 {"op":"upsert","id":"c:route:POST/api/votes","title":"POST /api/votes","meta":{"exports":["ToggleVote"]}}`)
 	for _, q := range []string{"wrong_term", "Archived votes table"} {
-		has(t, run(t, root, "", 0, "find", q), "k:term")
+		has(t, run(t, root, "", 0, "search", q), "k:term")
 	}
 	for _, q := range []string{"POST /api/votes", "c:route:foo", "foo-bar", `"unbalanced`, "* OR NOT (", ":", "🤖"} {
-		run(t, root, "", 0, "find", q)
+		run(t, root, "", 0, "search", q)
 	}
-	has(t, run(t, root, "", 0, "find", "POST /api/votes"), "c:route:POST/api/votes")
-	has(t, run(t, root, "", 0, "find", "", "--tag", "votes", "--kind", "knowledge"), "k:term")
-	lacks(t, run(t, root, "", 0, "find", "wrong_term", "--kind", "file"), "k:term")
+	has(t, run(t, root, "", 0, "search", "POST /api/votes"), "c:route:POST/api/votes")
+	has(t, run(t, root, "", 0, "get", "knowledge", "--tag", "votes"), "k:term")
+	lacks(t, run(t, root, "", 0, "search", "wrong_term", "--kind", "file"), "k:term")
 }
 
 func TestMatrix8AttemptsAndVerify(t *testing.T) {
@@ -220,12 +220,12 @@ func TestMatrix8AttemptsAndVerify(t *testing.T) {
 {"op":"attempt","task":"t:fix","tried":"Advisory lock","outcome":"Deadlocked","file":"a.go"}`)
 	run(t, root, "", 0, "check")
 	put(t, root, "a.go", "new content")
-	has(t, run(t, root, "", 0, "ctx", "t:fix"), "RULED OUT", "[PRIOR_CODE]", "Deadlocked")
+	has(t, run(t, root, "", 0, "context", "t:fix"), "RULED OUT", "[PRIOR_CODE]", "Deadlocked")
 	has(t, run(t, root, "", 3, "check"), "[STALE]", "[PRIOR_CODE]")
 	run(t, root, "", 0, "check", "--warn")
 	apply(t, root, `{"op":"verify","ids":["f:a.go"]}`)
 	run(t, root, "", 0, "check")
-	lacks(t, run(t, root, "", 0, "ctx", "t:fix"), "[PRIOR_CODE]")
+	lacks(t, run(t, root, "", 0, "context", "t:fix"), "[PRIOR_CODE]")
 	has(t, run(t, root, "", 0, "show", "f:a.go", "t:fix"), "Entry point", "RULED OUT", "Deadlocked", "mtime_ns", "sha256")
 }
 
@@ -312,7 +312,7 @@ func TestCanonicalLedgerAndPreservation(t *testing.T) {
 	out := run(t, root, "", 0, "show", "k:z", "--json")
 	has(t, out, "Full body", "alias", `"tags":["a","z"]`)
 	before := read(t, filepath.Join(root, ".igi", "cache.db"))
-	run(t, root, `{"op":"upsert","id":"t:dry","title":"Not written"}`, 0, "apply", "--dry-run", "--json")
+	run(t, root, `{"op":"upsert","id":"t:dry","title":"Not written"}`, 0, "batch", "--dry-run", "--json")
 	if !bytes.Equal(ledger, read(t, filepath.Join(root, ".igi", "ledger.jsonl"))) || !bytes.Equal(before, read(t, filepath.Join(root, ".igi", "cache.db"))) {
 		t.Fatal("dry-run mutated state")
 	}

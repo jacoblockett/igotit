@@ -395,6 +395,10 @@ func decodeLedger(b []byte) (*Graph, error) {
 }
 
 func autoID(g *Graph) (string, error) {
+	return autoKindID(g, "t")
+}
+
+func autoKindID(g *Graph, prefix string) (string, error) {
 	const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
 	for {
 		b := make([]byte, 6)
@@ -405,7 +409,7 @@ func autoID(g *Graph) (string, error) {
 			}
 			b[i] = alphabet[n.Int64()]
 		}
-		id := "t:" + string(b)
+		id := prefix + ":" + string(b)
 		if g.Nodes[id] == nil && id != "t:auto" {
 			return id, nil
 		}

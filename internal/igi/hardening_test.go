@@ -34,7 +34,7 @@ func TestWarningsClarificationsAndTraversal(t *testing.T) {
 {"op":"edge","src":"f:web/a.go","rel":"calls","dst":"f:b.go"}
 {"op":"edge","src":"f:b.go","rel":"reads","dst":"f:c.go"}
 {"op":"edge","src":"f:c.go","rel":"uses","dst":"f:d.go"}`)
-	out := run(t, root, "", 0, "ctx", "web/a.go")
+	out := run(t, root, "", 0, "context", "web/a.go")
 	previous := -1
 	for _, part := range []string{"[CLARIFY]", "[WARNING]", "d:rule", "t:edit", "f:web/a.go [active]", "f:b.go [active]", "f:c.go [active]"} {
 		index := strings.Index(out, part)
@@ -44,21 +44,21 @@ func TestWarningsClarificationsAndTraversal(t *testing.T) {
 		previous = index
 	}
 	lacks(t, out, "f:d.go")
-	lacks(t, run(t, root, "", 0, "ctx", "web/a.go", "--depth", "0"), "f:b.go")
+	lacks(t, run(t, root, "", 0, "context", "web/a.go", "--depth", "0"), "f:b.go")
 	apply(t, root, `{"op":"upsert","id":"k:term","pinned":true}
 {"op":"upsert","id":"k:pitfall","pinned":true}`)
 	has(t, run(t, root, "", 0, "brief"), "[CLARIFY]", "IS: A stable contract", "NOT: An implementation detail", "[WARNING]")
 	put(t, root, "web/a.go", "changed")
-	has(t, run(t, root, "", 0, "ctx", "web/a.go"), "[PRIOR_CODE]", "[STALE]")
+	has(t, run(t, root, "", 0, "context", "web/a.go"), "[PRIOR_CODE]", "[STALE]")
 	has(t, run(t, root, "", 3, "check"), "warning k:pitfall")
 	apply(t, root, `{"op":"verify","ids":["f:web/a.go","k:pitfall"]}`)
 	run(t, root, "", 0, "check")
 	if err := os.Remove(filepath.Join(root, "c.go")); err != nil {
 		t.Fatal(err)
 	}
-	has(t, run(t, root, "", 0, "ctx", "web/a.go"), "[MISSING] f:c.go")
+	has(t, run(t, root, "", 0, "context", "web/a.go"), "[MISSING] f:c.go")
 	apply(t, root, `{"op":"archive","ids":["k:term","k:pitfall","d:rule","t:edit"]}`)
-	lacks(t, run(t, root, "", 0, "ctx", "web/a.go"), "[CLARIFY]", "[WARNING]", "d:rule", "t:edit")
+	lacks(t, run(t, root, "", 0, "context", "web/a.go"), "[CLARIFY]", "[WARNING]", "d:rule", "t:edit")
 }
 
 func TestInvalidOperationsPreserveState(t *testing.T) {
@@ -82,7 +82,7 @@ func TestInvalidOperationsPreserveState(t *testing.T) {
 	ledger := read(t, filepath.Join(root, ".igi", "ledger.jsonl"))
 	cache := read(t, filepath.Join(root, ".igi", "cache.db"))
 	for _, batch := range invalid {
-		has(t, run(t, root, batch, 2, "apply"), "line 1:")
+		has(t, run(t, root, batch, 2, "batch"), "line 1:")
 		if !bytes.Equal(ledger, read(t, filepath.Join(root, ".igi", "ledger.jsonl"))) || !bytes.Equal(cache, read(t, filepath.Join(root, ".igi", "cache.db"))) {
 			t.Fatalf("mutated state on %s", batch)
 		}
@@ -118,7 +118,7 @@ func TestConcurrentWriters(t *testing.T) {
 			defer wg.Done()
 			var out, stderr bytes.Buffer
 			batch := fmt.Sprintf(`{"op":"upsert","id":"t:%d","title":"Task %d"}`, i, i)
-			if code := Run(root, []string{"apply"}, strings.NewReader(batch), &out, &stderr); code != 0 {
+			if code := Run(root, []string{"batch"}, strings.NewReader(batch), &out, &stderr); code != 0 {
 				results <- fmt.Sprintf("exit %d: %s", code, stderr.String())
 			}
 		}()
@@ -169,8 +169,8 @@ func TestCacheTracksExternalLedgerChangeAndCorruption(t *testing.T) {
 	apply(t, root, `{"op":"upsert","id":"k:a","title":"Before","pinned":true}`)
 	ledger := read(t, filepath.Join(root, ".igi", "ledger.jsonl"))
 	put(t, root, ".igi/ledger.jsonl", strings.ReplaceAll(string(ledger), "Before", "After"))
-	has(t, run(t, root, "", 0, "find", "After"), "k:a")
-	lacks(t, run(t, root, "", 0, "find", "Before"), "k:a")
+	has(t, run(t, root, "", 0, "search", "After"), "k:a")
+	lacks(t, run(t, root, "", 0, "search", "Before"), "k:a")
 	put(t, root, ".igi/cache.db", "this is not sqlite")
 	has(t, run(t, root, "", 0, "brief"), "After")
 	ledger = read(t, filepath.Join(root, ".igi", "ledger.jsonl"))
@@ -214,18 +214,21 @@ func TestSymlinkEscape(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	run(t, root, `{"op":"upsert","id":"f:escape/secret.txt","title":"Escape"}`, 2, "apply")
+	run(t, root, `{"op":"upsert","id":"f:escape/secret.txt","title":"Escape"}`, 2, "batch")
 }
 
 func TestCLIFlagsAndFileInput(t *testing.T) {
 	root := fresh(t)
-	for _, args := range [][]string{{"unknown"}, {"brief", "extra"}, {"brief", "--wat"}, {"ctx"}, {"show"}, {"ctx", "a.go", "--depth", "-1"}, {"brief", "--budget", "0"}, {"find", "query", "--kind", "wat"}, {"apply", "--file"}} {
+	for _, args := range [][]string{{"unknown"}, {"brief", "extra"}, {"brief", "--wat"}, {"context"}, {"show"}, {"context", "a.go", "--depth", "-1"}, {"brief", "--budget", "0"}, {"search", "query", "--kind", "wat"}, {"batch", "--file"}} {
 		run(t, root, "", 2, args...)
 	}
 	run(t, root, "", 0, "--help")
-	run(t, root, "", 0, "ctx", "--help")
+	run(t, root, "", 0, "-h")
+	run(t, root, "", 0, "help")
+	run(t, root, "", 0, "help", "context")
+	run(t, root, "", 0, "context", "--help")
 	put(t, root, "ops.jsonl", `{"op":"upsert","id":"t:from-file","title":"From file"}`)
-	run(t, root, "ignored input", 0, "apply", "--file", "ops.jsonl", "--json")
+	run(t, root, "ignored input", 0, "batch", "--file", "ops.jsonl", "--json")
 	var report Report
 	if err := json.Unmarshal([]byte(run(t, root, "", 0, "show", "t:from-file", "--json")), &report); err != nil || len(report.Items) != 1 || report.Items[0].Detail.Node.Title != "From file" {
 		t.Fatalf("bad show JSON: %v %+v", err, report)

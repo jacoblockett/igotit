@@ -8,19 +8,32 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "setup" {
-		os.Exit(setup.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintf(os.Stderr, "igi: %v\n", err)
 		os.Exit(1)
 	}
-	code := igi.Run(cwd, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	args := os.Args[1:]
+	if len(args) > 0 {
+		switch args[0] {
+		case "add-agents":
+			os.Exit(setup.RunAddAgents(cwd, args[1:], os.Stdout, os.Stderr))
+		case "remove-agents":
+			os.Exit(setup.RunRemoveAgents(cwd, args[1:], os.Stdout, os.Stderr))
+		case "help":
+			if len(args) == 2 && args[1] == "add-agents" {
+				os.Exit(setup.RunAddAgents(cwd, []string{"--help"}, os.Stdout, os.Stderr))
+			}
+			if len(args) == 2 && args[1] == "remove-agents" {
+				os.Exit(setup.RunRemoveAgents(cwd, []string{"--help"}, os.Stdout, os.Stderr))
+			}
+		}
+	}
+	code := igi.Run(cwd, args, os.Stdin, os.Stdout, os.Stderr)
 	if code != 0 {
 		os.Exit(code)
 	}
-	if len(os.Args) > 1 && os.Args[1] == "init" && isInteractiveInit(os.Args[2:]) {
+	if len(args) > 0 && args[0] == "init" && isInteractiveInit(args[1:]) {
 		os.Exit(setup.RunInit(cwd, os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(0)
