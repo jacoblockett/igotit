@@ -22,11 +22,14 @@ if ($PSScriptRoot) {
     }
 }
 
-$arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
-    'X64'   { 'amd64' }
-    'Arm64' { 'arm64' }
-    default { throw "Unsupported Windows architecture: $_" }
+$rawArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+$arch = switch ($rawArch.ToUpperInvariant()) {
+    'AMD64' { 'amd64' }
+    'ARM64' { 'arm64' }
+    default { throw "Unsupported Windows architecture: $rawArch" }
 }
+
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $archive = "igotit_${tag}_windows_${arch}.zip"
 $baseUrl = "https://github.com/${repo}/releases/download/${tag}"
@@ -51,7 +54,9 @@ try {
     Expand-Archive -LiteralPath $archivePath -DestinationPath $pkg -Force
     $igi = Join-Path $pkg 'igi.exe'
     & $igi setup install --package $pkg
-    exit $LASTEXITCODE
+    if ($LASTEXITCODE -ne 0) {
+        throw "igotit setup exited with code $LASTEXITCODE"
+    }
 } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
