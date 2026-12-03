@@ -1,0 +1,4 @@
+/.build/
+/igi
+/igi.exe
+*.test
