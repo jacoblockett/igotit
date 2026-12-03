@@ -2,3 +2,5 @@
 /igi
 /igi.exe
 *.test
+/docs/releasing.md
+/docs/specification.md

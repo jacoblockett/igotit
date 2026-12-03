@@ -204,7 +204,7 @@ func TestMatrix7FTSSanitization(t *testing.T) {
 	for _, q := range []string{"wrong_term", "Archived votes table"} {
 		has(t, run(t, root, "", 0, "find", q), "k:term")
 	}
-	for _, q := range []string{"POST /api/votes", "c:route:foo", "zero-ai", `"unbalanced`, "* OR NOT (", ":", "🤖"} {
+	for _, q := range []string{"POST /api/votes", "c:route:foo", "foo-bar", `"unbalanced`, "* OR NOT (", ":", "🤖"} {
 		run(t, root, "", 0, "find", q)
 	}
 	has(t, run(t, root, "", 0, "find", "POST /api/votes"), "c:route:POST/api/votes")

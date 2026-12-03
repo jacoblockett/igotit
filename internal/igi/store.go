@@ -296,8 +296,8 @@ func (s *Store) ensureCache() error {
 }
 
 func (s *Store) rebuild(ledger []byte) error {
-	// ponytail: rebuild the disposable index per batch; incremental updates
-	// become worthwhile only when ledger size makes full rebuilds expensive.
+	// Rebuild the disposable index per batch; incremental updates become
+	// worthwhile only when ledger size makes full rebuilds expensive.
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err

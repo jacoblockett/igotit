@@ -108,4 +108,3 @@ go run ./cmd/igi-release -tag v1.0.0
 The second command prepares native packages for that release tag under `.build/releases`.
 For a local test, add `-target windows/amd64`, `-target darwin/arm64`, or the matching
 `OS/architecture`. Engine builds use CGO disabled; the race detector may need a C compiler.
-The engine and storage contracts are documented in [the specification](specification.md).
