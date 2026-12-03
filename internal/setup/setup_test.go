@@ -131,6 +131,10 @@ func TestRunInitDiffUpdateAndConfirm(t *testing.T) {
 	if !exists(userSkill) || !strings.Contains(get(t, userAgents), start) {
 		t.Fatal("missing user-scope skill or instructions")
 	}
+	skillEntries, err := os.ReadDir(filepath.Dir(userSkill))
+	if err != nil || len(skillEntries) != 1 || skillEntries[0].Name() != "SKILL.md" {
+		t.Fatalf("expected only SKILL.md in skill dir, got %v (err=%v)", skillEntries, err)
+	}
 
 	// 2. Re-running --user when nothing would change errors with "already initialized".
 	out.Reset()

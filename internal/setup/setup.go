@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"igotit/assets"
-	"igotit/docs"
 	"io"
 	"io/fs"
 	"os"
@@ -92,9 +91,7 @@ func (c Config) SkillDir(agent, scope string) string {
 // their relative paths inside the installed skill directory.
 func EmbeddedSkillFiles() (map[string][]byte, error) {
 	return map[string][]byte{
-		"SKILL.md":               assets.SkillMD,
-		"assets/instructions.md": assets.InstructionsMD,
-		"references/cli.md":      docs.CLIReferenceMD,
+		"SKILL.md": assets.SkillMD,
 	}, nil
 }
 
@@ -320,7 +317,7 @@ func injectBlock(before []byte, prefix, body string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	block := []byte(start + "\n## Project memory (igotit)\n" + strings.TrimSpace(body) + "\n" + end)
+	block := []byte(start + "\n" + strings.TrimSpace(body) + "\n" + end)
 	if a >= 0 {
 		after := append([]byte{}, before[:a]...)
 		after = append(after, block...)
@@ -371,11 +368,7 @@ func stripBlock(before []byte) ([]byte, bool, error) {
 }
 
 func addAgentBlocks(c Config, agents []string, scope string, out io.Writer) error {
-	files, err := EmbeddedSkillFiles()
-	if err != nil {
-		return err
-	}
-	body := string(files["assets/instructions.md"])
+	body := string(assets.InstructionsMD)
 	if body == "" {
 		return fmt.Errorf("embedded INSTRUCTIONS.md is missing")
 	}
@@ -385,7 +378,7 @@ func addAgentBlocks(c Config, agents []string, scope string, out io.Writer) erro
 	for _, agent := range orderedAgents(agents) {
 		target, prefix, manual := c.instructionTarget(agent, scope, fileExists)
 		if manual != "" {
-			fmt.Fprintf(out, "MANUAL (%s): %s\n%s\n## Project memory (igotit)\n%s\n%s\n", agent, manual, start, strings.TrimSpace(body), end)
+			fmt.Fprintf(out, "MANUAL (%s): %s\n%s\n%s\n%s\n", agent, manual, start, strings.TrimSpace(body), end)
 			continue
 		}
 		if touched[target] {
@@ -582,7 +575,6 @@ func planInitFiles(c Config, agents []string, scope string, noSkill, noAgents bo
 	manuals := []string{}
 
 	if !noSkill {
-		exePath, _ := os.Executable()
 		keys := make([]string, 0, len(files))
 		for rel := range files {
 			keys = append(keys, rel)
@@ -608,24 +600,11 @@ func planInitFiles(c Config, agents []string, scope string, noSkill, noAgents bo
 					diffs = append(diffs, dest)
 				}
 			}
-			if exePath != "" {
-				ptr := filepath.Join(dir, "assets", "engine-path.txt")
-				want := []byte(exePath + "\n")
-				before, err := os.ReadFile(ptr)
-				if errors.Is(err, os.ErrNotExist) {
-					writes = append(writes, plannedWrite{path: ptr, data: want, isDiff: false})
-				} else if err != nil {
-					return nil, nil, nil, err
-				} else if !bytes.Equal(before, want) {
-					writes = append(writes, plannedWrite{path: ptr, data: want, isDiff: true})
-					diffs = append(diffs, ptr)
-				}
-			}
 		}
 	}
 
 	if !noAgents {
-		body := string(files["assets/instructions.md"])
+		body := string(assets.InstructionsMD)
 		if body == "" {
 			return nil, nil, nil, fmt.Errorf("embedded INSTRUCTIONS.md is missing")
 		}
@@ -635,7 +614,7 @@ func planInitFiles(c Config, agents []string, scope string, noSkill, noAgents bo
 		for _, agent := range orderedAgents(agents) {
 			target, prefix, manual := c.instructionTarget(agent, scope, fileExists)
 			if manual != "" {
-				manuals = append(manuals, fmt.Sprintf("MANUAL (%s): %s\n%s\n## Project memory (igotit)\n%s\n%s\n", agent, manual, start, strings.TrimSpace(body), end))
+				manuals = append(manuals, fmt.Sprintf("MANUAL (%s): %s\n%s\n%s\n%s\n", agent, manual, start, strings.TrimSpace(body), end))
 				continue
 			}
 			if touched[target] {
