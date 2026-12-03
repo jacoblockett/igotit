@@ -52,6 +52,9 @@ func userPath(c Config, s *State, add bool) (func() error, error) {
 	newParts := []string{}
 	found := false
 	for _, p := range parts {
+		if p == "" {
+			continue
+		}
 		if strings.EqualFold(strings.TrimRight(p, `\/`), strings.TrimRight(c.Bin, `\/`)) {
 			found = true
 			if !add && s.WindowsPathAdded {
@@ -61,9 +64,6 @@ func userPath(c Config, s *State, add bool) (func() error, error) {
 		newParts = append(newParts, p)
 	}
 	if add && !found {
-		if old == "" {
-			newParts = nil
-		}
 		newParts = append(newParts, c.Bin)
 		s.WindowsPathAdded = true
 	}

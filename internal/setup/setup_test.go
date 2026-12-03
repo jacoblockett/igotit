@@ -566,8 +566,33 @@ func TestUnixProfileRoundTrip(t *testing.T) {
 	if get(t, filepath.Join(c.Home, ".profile")) != "original profile" {
 		t.Fatal("profile changed")
 	}
-	if get(t, filepath.Join(c.Home, ".zshrc")) != "" {
-		t.Fatal("zsh profile block was not removed")
+	if exists(filepath.Join(c.Home, ".zshrc")) {
+		t.Fatal("empty zsh profile created by setup was not removed")
+	}
+}
+
+func TestMultiAgentProjectInstallSharesAgentsMD(t *testing.T) {
+	c, _ := fixture(t)
+	c.Agents = []string{"codex", "antigravity"}
+	c.Instructions = "project"
+	operate(t, c, "install")
+	if !exists(filepath.Join(c.Project, "AGENTS.md")) {
+		t.Fatal("missing AGENTS.md")
+	}
+	if exists(filepath.Join(c.Project, "GEMINI.md")) {
+		t.Fatal("antigravity created duplicate GEMINI.md when AGENTS.md was staged in the same transaction")
+	}
+	operate(t, c, "update")
+	if exists(filepath.Join(c.Project, "GEMINI.md")) {
+		t.Fatal("update created duplicate GEMINI.md")
+	}
+}
+
+func TestSubcommandHelpExitsZero(t *testing.T) {
+	var out, stderr bytes.Buffer
+	code := Run([]string{"install", "--help"}, strings.NewReader(""), &out, &stderr)
+	if code != 0 || !strings.Contains(out.String(), "igotit setup") {
+		t.Fatalf("install --help: exit %d, out=%q, err=%q", code, out.String(), stderr.String())
 	}
 }
 

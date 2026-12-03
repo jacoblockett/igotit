@@ -47,6 +47,7 @@ type State struct {
 	Entries          map[string]Entry `json:"entries"`
 	Path             string           `json:"path_file,omitempty"`
 	PathHash         string           `json:"path_sha256,omitempty"`
+	PathCreated      bool             `json:"path_created,omitempty"`
 	WindowsPathAdded bool             `json:"windows_path_added,omitempty"`
 }
 type change struct {
@@ -178,13 +179,17 @@ func (c Config) geminiName(scope string) (string, error) {
 }
 
 func (c Config) instructionTarget(agent, scope string) (file, prefix, manual string) {
+	return c.instructionTargetWith(agent, scope, exists)
+}
+
+func (c Config) instructionTargetWith(agent, scope string, fileExists func(string) bool) (file, prefix, manual string) {
 	if scope == "project" {
 		agents := filepath.Join(c.Project, "AGENTS.md")
 		claude := filepath.Join(c.Project, "CLAUDE.md")
 		switch agent {
 		case "codex":
 			override := filepath.Join(c.Project, "AGENTS.override.md")
-			if nonempty(override) || !exists(agents) && exists(claude) {
+			if nonempty(override) || !fileExists(agents) && fileExists(claude) {
 				return override, "", ""
 			}
 			return agents, "", ""
@@ -193,7 +198,7 @@ func (c Config) instructionTarget(agent, scope string) (file, prefix, manual str
 		case "cursor":
 			return ruleTarget(filepath.Join(c.Project, ".cursor", "rules"), "igotit.mdc", "igi.mdc"), "---\nalwaysApply: true\n---\n", ""
 		case "opencode":
-			if !exists(agents) && exists(claude) {
+			if !fileExists(agents) && fileExists(claude) {
 				return claude, "", ""
 			}
 			return agents, "", ""
@@ -204,7 +209,7 @@ func (c Config) instructionTarget(agent, scope string) (file, prefix, manual str
 			}
 			return filepath.Join(c.Project, name), "", ""
 		case "antigravity":
-			if exists(agents) {
+			if fileExists(agents) {
 				return agents, "", ""
 			}
 			return filepath.Join(c.Project, "GEMINI.md"), "", ""
@@ -224,7 +229,7 @@ func (c Config) instructionTarget(agent, scope string) (file, prefix, manual str
 	case "opencode":
 		native := filepath.Join(c.configRoot(), "opencode", "AGENTS.md")
 		fallback := filepath.Join(c.claudeRoot(), "CLAUDE.md")
-		if !exists(native) && exists(fallback) {
+		if !fileExists(native) && fileExists(fallback) {
 			return fallback, "", ""
 		}
 		return native, "", ""
@@ -645,20 +650,36 @@ func Plan(c Config, action string, s State, files map[string][]byte, out io.Writ
 		if len(instructionScopes(c.Instructions)) > 0 && body == "" {
 			return nil, s, fmt.Errorf("instruction template missing from package")
 		}
+		plannedExists := func(path string) bool {
+			for _, ch := range t.changes {
+				if ch.path == path {
+					return !ch.remove
+				}
+			}
+			return exists(path)
+		}
+		orderedAgents := make([]string, 0, len(c.Agents))
+		for _, a := range Agents {
+			if member(c.Agents, a) {
+				orderedAgents = append(orderedAgents, a)
+			}
+		}
 		for _, scope := range instructionScopes(c.Instructions) {
-			for _, agent := range c.Agents {
-				name, prefix, manual := c.instructionTarget(agent, scope)
+			for _, agent := range orderedAgents {
+				name, prefix, manual := c.instructionTargetWith(agent, scope, plannedExists)
 				if manual != "" {
 					key := "manual:" + agent + ":" + scope
+					project := ""
 					if scope == "project" {
 						key += ":" + c.Project
+						project = c.Project
 					}
 					status := "PENDING add"
 					if c.ConfirmManual {
 						status = "user-confirmed add"
 					}
-					s.Entries[key] = Entry{Kind: "manual", Scope: scope, Project: c.Project, Agents: []string{agent}, Manual: status, ManualTarget: manual}
-					fmt.Fprintf(out, "MANUAL %s: %s\n%s\n%s\n%s\n", status, manual, start, body, end)
+					s.Entries[key] = Entry{Kind: "manual", Scope: scope, Project: project, Agents: []string{agent}, Manual: status, ManualTarget: manual}
+					fmt.Fprintf(out, "MANUAL %s: %s\n%s\n## Project memory (igotit)\n%s\n%s\n", status, manual, start, strings.TrimSpace(body), end)
 					continue
 				}
 				entry, owned := s.Entries[name]
@@ -767,10 +788,6 @@ func Plan(c Config, action string, s State, files map[string][]byte, out io.Writ
 				if err := t.add(name, after, remove, 0644); err != nil {
 					return nil, s, err
 				}
-			} else if e.Kind == "path" {
-				if err := planRemovePath(t, name, e.Hash); err != nil {
-					return nil, s, err
-				}
 			} else {
 				if digest(before) != e.Hash {
 					return nil, s, fmt.Errorf("preserving modified installed file %s; reconcile it before uninstalling", name)
@@ -814,7 +831,7 @@ func Plan(c Config, action string, s State, files map[string][]byte, out io.Writ
 						delete(s.Entries, name)
 					}
 					if e.Kind == "path" {
-						if err := planRemovePath(t, name, e.Hash); err != nil {
+						if err := planRemovePath(t, name, e.Hash, e.Created); err != nil {
 							return nil, s, err
 						}
 						delete(s.Entries, name)
@@ -822,11 +839,12 @@ func Plan(c Config, action string, s State, files map[string][]byte, out io.Writ
 				}
 			}
 			if !needed && s.Path != "" {
-				if err := planRemovePath(t, s.Path, s.PathHash); err != nil {
+				if err := planRemovePath(t, s.Path, s.PathHash, s.PathCreated); err != nil {
 					return nil, s, err
 				}
 				s.Path = ""
 				s.PathHash = ""
+				s.PathCreated = false
 			}
 		}
 	}
@@ -836,7 +854,7 @@ func Plan(c Config, action string, s State, files map[string][]byte, out io.Writ
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 func planPath(t *transaction, s *State, name, block string, primary bool) error {
-	before, _, err := readFile(name)
+	before, present, err := readFile(name)
 	if err != nil {
 		return err
 	}
@@ -853,13 +871,14 @@ func planPath(t *transaction, s *State, name, block string, primary bool) error 
 	if primary {
 		s.Path = name
 		s.PathHash = digest([]byte(block))
+		s.PathCreated = !present
 	} else {
-		s.Entries[name] = Entry{Kind: "path", Hash: digest([]byte(block))}
+		s.Entries[name] = Entry{Kind: "path", Hash: digest([]byte(block)), Created: !present}
 	}
 	return nil
 }
 
-func planRemovePath(t *transaction, name, sum string) error {
+func planRemovePath(t *transaction, name, sum string, created bool) error {
 	b, present, err := readFile(name)
 	if err != nil || !present {
 		return err
@@ -877,6 +896,9 @@ func planRemovePath(t *transaction, name, sum string) error {
 		return fmt.Errorf("preserving modified igi PATH block: %s", name)
 	}
 	after := append(append([]byte{}, b[:a]...), b[z:]...)
+	if created && len(bytes.TrimSpace(after)) == 0 {
+		return t.add(name, nil, true, 0644)
+	}
 	return t.add(name, after, false, 0644)
 }
 func planOwned(t *transaction, s *State, name string, b []byte, kind, scope, project string, agents []string, mode fs.FileMode) error {

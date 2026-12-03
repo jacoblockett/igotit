@@ -3,6 +3,7 @@ package setup
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"igotit/internal/buildinfo"
@@ -66,6 +67,10 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 	flags.BoolVar(&confirmManual, "confirm-manual", false, "acknowledge manual steps")
 	if !guided {
 		if err := flags.Parse(args[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				fmt.Fprint(out, help)
+				return 0
+			}
 			return 2
 		}
 		if flags.NArg() != 0 {
@@ -135,6 +140,8 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
 		defaultInstructions := instructions
 		if defaultInstructions == "none" && (action == "instructions-add" || action == "instructions-remove") {
 			defaultInstructions = "user"
+		} else if defaultInstructions == "none" && action == "uninstall" {
+			defaultInstructions = scope
 		}
 		instructions, err = ask("Optional persistent instructions: none, user, project, both", defaultInstructions)
 		if err != nil {

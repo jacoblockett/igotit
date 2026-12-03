@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 igi_setup_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-if [ ! -x "$igi_setup_dir/igi-setup" ]; then
+if [ ! -x "$igi_setup_dir/igi-setup" ] || [ ! -f "$igi_setup_dir/checksums.txt" ]; then
   echo 'Extract the complete igotit release package, then run its install.sh.' >&2
   exit 1
 fi
