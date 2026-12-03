@@ -1,6 +1,6 @@
 # igotit
 
-A local knowledge, task, and codebase graph for AI coding agents. Igotit lets agents canonicalize, tag, relate, and query decisions, tasks, files, contracts, and debugging history across sessions instead of repeatedly grepping the codebase, re-reading full files, or relying on stale markdown documents.
+igotit (pronounced the funny way if you want) is a local knowledge, task, and codebase graph for AI coding agents. It lets agents canonicalize, tag, relate, and query decisions, tasks, files, contracts, and debugging history across sessions instead of repeatedly grepping the codebase, re-reading full files, or relying on stale markdown documents.
 
 ## Installation
 
