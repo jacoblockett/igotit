@@ -162,6 +162,9 @@ func (s *Store) upsert(op Operation) (*Node, error) {
 	if err := validateNode(n); err != nil {
 		return nil, err
 	}
+	if _, ok := n.Meta["priority"]; ok {
+		n.Meta["priority"] = int64(n.Priority)
+	}
 	if err := s.stamp(n); err != nil {
 		return nil, err
 	}
@@ -269,7 +272,7 @@ func (s *Store) applyOne(op Operation) error {
 			return err
 		}
 		if op.Rel == "supersedes" {
-			if strings.TrimSpace(metaString(a, "reason")) == "" {
+			if strings.TrimSpace(metaString(a, "reason")) == "" || strings.ContainsAny(metaString(a, "reason"), "\r\n") {
 				return fmt.Errorf("use supersede with a reason")
 			}
 			b.Status, b.UpdatedAt = "superseded", now()
@@ -323,6 +326,11 @@ func (s *Store) applyOne(op Operation) error {
 			case "verify":
 				if n.Kind != "file" && n.Kind != "knowledge" {
 					return fmt.Errorf("verify requires f: or k: IDs")
+				}
+				if n.Kind == "file" {
+					if _, err := diskPath(s.Root, n.ID[2:]); err != nil {
+						return err
+					}
 				}
 				if err := s.stamp(n); err != nil {
 					return err

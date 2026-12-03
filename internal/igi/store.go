@@ -57,6 +57,8 @@ func openStore(root string) (*Store, error) {
 	return openStoreMode(root, false)
 }
 func openStoreMode(root string, create bool) (*Store, error) {
+	// ponytail: one project lock serializes reads and writes; use shared read
+	// locks only if concurrent read throughput becomes a measured constraint.
 	f, err := os.OpenFile(filepath.Join(root, ".igi", ".lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
@@ -203,6 +205,8 @@ func (s *Store) ensureCache() error {
 }
 
 func (s *Store) rebuild(ledger []byte) error {
+	// ponytail: rebuild the disposable index per batch; incremental updates
+	// become worthwhile only when ledger size makes full rebuilds expensive.
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err

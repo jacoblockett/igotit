@@ -116,6 +116,9 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 	if command == "apply" {
 		var b []byte
 		if file != "" {
+			if !filepath.IsAbs(file) {
+				file = filepath.Join(cwd, file)
+			}
 			b, err = os.ReadFile(file)
 		} else {
 			b, err = io.ReadAll(in)
@@ -125,6 +128,10 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		}
 		generated, err := s.apply(b)
 		if err != nil {
+			var pathErr *os.PathError
+			if errors.As(err, &pathErr) {
+				return runtimeError(err)
+			}
 			var batch *batchError
 			if errors.As(err, &batch) {
 				return inputError(err)
@@ -191,7 +198,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 	} else {
 		b, err = render(items, budget, asJSON)
 		if err != nil {
-			return inputError(err)
+			return runtimeError(err)
 		}
 	}
 	if _, err := out.Write(b); err != nil {

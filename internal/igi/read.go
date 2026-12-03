@@ -57,11 +57,20 @@ func render(items []Item, budget int, asJSON bool) ([]byte, error) {
 	limit := budget * 4
 	counts := map[string]int{}
 	keep := make([]Item, 0, len(items))
+	costs := []int{}
+	contentBytes := 0
 	for _, i := range items {
 		if len(encodeReport([]Item{i}, []Omission{}, asJSON)) > limit {
 			counts[i.Category]++
 		} else {
 			keep = append(keep, i)
+			cost := len(i.Text) + 1
+			if asJSON {
+				b, _ := json.Marshal(i)
+				cost = len(b)
+			}
+			costs = append(costs, cost)
+			contentBytes += cost
 		}
 	}
 	for {
@@ -70,14 +79,21 @@ func render(items []Item, budget int, asJSON bool) ([]byte, error) {
 			omitted = append(omitted, Omission{cat, n})
 		}
 		sort.Slice(omitted, func(i, j int) bool { return omitted[i].Category < omitted[j].Category })
-		b := encodeReport(keep, omitted, asJSON)
-		if len(b) <= limit {
-			return b, nil
+		size := contentBytes + len(encodeReport([]Item{}, omitted, asJSON))
+		if asJSON && len(keep) > 0 {
+			size += len(keep) - 1
+		}
+		if size <= limit {
+			return encodeReport(keep, omitted, asJSON), nil
 		}
 		if len(keep) == 0 {
 			return nil, fmt.Errorf("budget too small for omission footer; raise --budget")
 		}
+		if keep[len(keep)-1].Category == "pinned" {
+			return nil, fmt.Errorf("pinned content and omission footer exceed budget; raise --budget")
+		}
 		counts[keep[len(keep)-1].Category]++
+		contentBytes -= costs[len(keep)-1]
 		keep = keep[:len(keep)-1]
 	}
 }
@@ -99,6 +115,23 @@ func nodeText(g *Graph, n *Node) string {
 	s := summary(n)
 	if n.Body != "" {
 		s += "\n" + n.Body
+	}
+	if n.Kind == "knowledge" {
+		if metaString(n, "is") != "" || metaString(n, "not") != "" {
+			s = "[CLARIFY] " + s
+			if v := metaString(n, "is"); v != "" {
+				s += "\n  IS: " + v
+			}
+			if v := metaString(n, "not"); v != "" {
+				s += "\n  NOT: " + v
+			}
+		}
+		for _, e := range g.Edges {
+			if e.Src == n.ID && e.Rel == "warns" {
+				s = "[WARNING] " + s
+				break
+			}
+		}
 	}
 	return s + g.tombstones(n)
 }
@@ -200,12 +233,6 @@ func (s *Store) brief() ([]Item, error) {
 			seen[n.ID] = true
 		}
 	}
-	// Reversals remain visible even when the author did not pin the new decision.
-	for _, n := range g.sortedNodes() {
-		if n.Kind == "decision" && n.Status == "active" && !seen[n.ID] && g.tombstones(n) != "" {
-			items = append(items, Item{Category: "decisions", ID: n.ID, Text: nodeText(g, n)})
-		}
-	}
 	tasks := []*Node{}
 	for _, n := range g.sortedNodes() {
 		if n.Kind == "task" {
@@ -230,6 +257,12 @@ func (s *Store) brief() ([]Item, error) {
 	for _, n := range tasks {
 		if g.ready(n) && !seen[n.ID] {
 			items = append(items, Item{Category: "ready", ID: n.ID, Text: summary(n)})
+		}
+	}
+	// Unpinned reversals remain visible without displacing either task tier.
+	for _, n := range g.sortedNodes() {
+		if n.Kind == "decision" && n.Status == "active" && !seen[n.ID] && g.tombstones(n) != "" {
+			items = append(items, Item{Category: "decisions", ID: n.ID, Text: nodeText(g, n)})
 		}
 	}
 	for _, n := range g.sortedNodes() {
@@ -270,13 +303,6 @@ func (s *Store) context(target string, depth int) ([]Item, error) {
 		}
 		if e.Rel == "governs" && n.Kind == "knowledge" && (metaString(n, "is") != "" || metaString(n, "not") != "") {
 			category, index = "clarifications", 0
-			text = "[CLARIFY] " + text
-			if v := metaString(n, "is"); v != "" {
-				text += "\n  IS: " + v
-			}
-			if v := metaString(n, "not"); v != "" {
-				text += "\n  NOT: " + v
-			}
 		}
 		if e.Rel == "warns" {
 			category, index = "warnings", 1
@@ -292,7 +318,9 @@ func (s *Store) context(target string, depth int) ([]Item, error) {
 					return nil, err
 				}
 			}
-			text = "[WARNING] " + badge + " " + text
+			if badge != "" {
+				text = strings.Replace(text, "[WARNING]", "[WARNING] "+badge, 1)
+			}
 		}
 		key := category + "\x00" + n.ID
 		if seen[key] {
