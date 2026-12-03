@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"igotit/internal/igotit"
 	"igotit/internal/setup"
+	"io"
 	"os"
 	"strings"
 )
@@ -30,18 +31,16 @@ func main() {
 			}
 		}
 	}
-	code := igotit.Run(cwd, args, os.Stdin, os.Stdout, os.Stderr)
-	if code != 0 {
-		os.Exit(code)
-	}
 	if initArgs, ok := extractInitArgs(args); ok {
-		os.Exit(setup.RunInit(cwd, initArgs, os.Stdout, os.Stderr))
+		initStore := func(project string) int {
+			return igotit.Run(project, []string{"init"}, os.Stdin, io.Discard, os.Stderr)
+		}
+		os.Exit(setup.RunInit(cwd, initArgs, initStore, os.Stdout, os.Stderr))
 	}
-	os.Exit(0)
+	os.Exit(igotit.Run(cwd, args, os.Stdin, os.Stdout, os.Stderr))
 }
 
 func extractInitArgs(args []string) ([]string, bool) {
-	// Support both `igotit init ...` and `igotit --path PATH init ...`.
 	var forwarded []string
 	found := false
 	for i := 0; i < len(args); i++ {

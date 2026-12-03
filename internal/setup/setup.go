@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/charmbracelet/huh"
 	"github.com/spf13/pflag"
 )
 
@@ -643,30 +644,167 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 	return 0
 }
 
-// RunInit installs the skill file and agent instruction block after `igotit init`
-// creates `.igotit/`. Completely non-interactive.
-func RunInit(cwd string, args []string, out, stderr io.Writer) int {
-	return runInitWithHome(cwd, "", args, out, stderr)
+type plannedWrite struct {
+	path   string
+	data   []byte
+	isDiff bool
 }
 
-func runInitWithHome(cwd, home string, args []string, out, stderr io.Writer) int {
+func planInitFiles(c Config, agents []string, scope string, noSkill, noAgents bool) ([]plannedWrite, []string, []string, error) {
+	files, err := EmbeddedSkillFiles()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	writes := []plannedWrite{}
+	diffs := []string{}
+	manuals := []string{}
+
+	if !noSkill {
+		exePath, _ := os.Executable()
+		keys := make([]string, 0, len(files))
+		for rel := range files {
+			if strings.HasPrefix(rel, "skills/igotit/") {
+				keys = append(keys, rel)
+			}
+		}
+		sort.Strings(keys)
+		seenDir := map[string]bool{}
+		for _, agent := range orderedAgents(agents) {
+			dir := c.SkillDir(agent, scope)
+			if seenDir[dir] {
+				continue
+			}
+			seenDir[dir] = true
+			for _, rel := range keys {
+				dest := filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(rel, "skills/igotit/")))
+				want := files[rel]
+				before, err := os.ReadFile(dest)
+				if errors.Is(err, os.ErrNotExist) {
+					writes = append(writes, plannedWrite{path: dest, data: want, isDiff: false})
+				} else if err != nil {
+					return nil, nil, nil, err
+				} else if !bytes.Equal(before, want) {
+					writes = append(writes, plannedWrite{path: dest, data: want, isDiff: true})
+					diffs = append(diffs, dest)
+				}
+			}
+			if exePath != "" {
+				ptr := filepath.Join(dir, "assets", "engine-path.txt")
+				want := []byte(exePath + "\n")
+				before, err := os.ReadFile(ptr)
+				if errors.Is(err, os.ErrNotExist) {
+					writes = append(writes, plannedWrite{path: ptr, data: want, isDiff: false})
+				} else if err != nil {
+					return nil, nil, nil, err
+				} else if !bytes.Equal(before, want) {
+					writes = append(writes, plannedWrite{path: ptr, data: want, isDiff: true})
+					diffs = append(diffs, ptr)
+				}
+			}
+		}
+	}
+
+	if !noAgents {
+		body := string(files["skills/igotit/assets/instructions.md"])
+		if body == "" {
+			return nil, nil, nil, fmt.Errorf("embedded instructions.md is missing")
+		}
+		staged := map[string]bool{}
+		fileExists := func(p string) bool { return staged[p] || exists(p) }
+		touched := map[string]bool{}
+		for _, agent := range orderedAgents(agents) {
+			target, prefix, manual := c.instructionTarget(agent, scope, fileExists)
+			if manual != "" {
+				manuals = append(manuals, fmt.Sprintf("MANUAL (%s): %s\n%s\n## Project memory (igotit)\n%s\n%s\n", agent, manual, start, strings.TrimSpace(body), end))
+				continue
+			}
+			if touched[target] {
+				continue
+			}
+			before, err := os.ReadFile(target)
+			existed := err == nil
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, nil, nil, err
+			}
+			a, _, brErr := blockRange(before)
+			if brErr != nil {
+				return nil, nil, nil, fmt.Errorf("%s: %w", target, brErr)
+			}
+			after, err := injectBlock(before, prefix, body)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("%s: %w", target, err)
+			}
+			staged[target] = true
+			touched[target] = true
+			if existed && bytes.Equal(before, after) {
+				continue
+			}
+			isDiff := existed && a >= 0
+			writes = append(writes, plannedWrite{path: target, data: after, isDiff: isDiff})
+			if isDiff {
+				diffs = append(diffs, target)
+			}
+		}
+	}
+	return writes, diffs, manuals, nil
+}
+
+func isTTY() bool {
+	info, err := os.Stdin.Stat()
+	if err != nil {
+		return false
+	}
+	return info.Mode()&os.ModeCharDevice != 0
+}
+
+func confirmUpdateHuh(scopeWord string, diffs []string) (bool, error) {
+	var lines []string
+	for _, p := range diffs {
+		lines = append(lines, "- "+p)
+	}
+	confirmed := false
+	err := huh.NewConfirm().
+		Title(fmt.Sprintf("igotit is already initialized %s. Would you like to update the following files?", scopeWord)).
+		Description(strings.Join(lines, "\n")).
+		Affirmative("Yes").
+		Negative("No").
+		Value(&confirmed).
+		Run()
+	if errors.Is(err, huh.ErrUserAborted) {
+		return false, nil
+	}
+	return confirmed, err
+}
+
+// RunInit initializes .igotit/, skill files, and agent instructions with diff
+// detection and optional --update / huh confirmation when existing files differ.
+func RunInit(cwd string, args []string, initStore func(string) int, out, stderr io.Writer) int {
+	var confirmFn func(string, []string) (bool, error)
+	if isTTY() {
+		confirmFn = confirmUpdateHuh
+	}
+	return runInitInternal(cwd, "", args, initStore, confirmFn, out, stderr)
+}
+
+func runInitInternal(cwd, home string, args []string, initStore func(string) int, confirmFn func(string, []string) (bool, error), out, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 1 }
 	inputFail := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 2 }
 
 	fs := pflag.NewFlagSet("init", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var noSkill, noAgents, userScope bool
+	var noSkill, noAgents, userScope, update bool
 	var agentList, pathOverride string
 	fs.BoolVar(&noSkill, "no-skill-file", false, "skip installing the igotit skill file")
 	fs.BoolVar(&noAgents, "no-agents-file", false, "skip injecting the igotit agent instructions block")
 	fs.BoolVar(&userScope, "user", false, "install skill file and agent instructions at user scope")
+	fs.BoolVar(&update, "update", false, "update existing skill or agent instruction files without prompting")
 	fs.StringVar(&agentList, "agents", "", "comma-separated agents or 'all' (defaults to detected)")
 	fs.StringVar(&pathOverride, "path", "", "project root or .igotit directory")
 	if err := fs.Parse(args); err != nil {
 		return inputFail(err)
 	}
-	if noSkill && noAgents {
-		return 0
+	if fs.NArg() != 0 {
+		return inputFail(fmt.Errorf("init takes no positional arguments"))
 	}
 	project := cwd
 	if pathOverride != "" {
@@ -683,8 +821,10 @@ func runInitWithHome(cwd, home string, args []string, out, stderr io.Writer) int
 		return fail(err)
 	}
 	scope := "project"
+	scopeWord := "locally"
 	if userScope {
 		scope = "user"
+		scopeWord = "globally"
 	} else if err := validProject(c); err != nil {
 		return inputFail(err)
 	}
@@ -692,15 +832,40 @@ func runInitWithHome(cwd, home string, args []string, out, stderr io.Writer) int
 	if err != nil {
 		return inputFail(err)
 	}
-	if !noSkill {
-		if err := installSkills(c, agents, scope, userScope, out); err != nil {
+
+	storeExists := exists(filepath.Join(c.Project, ".igotit", "ledger.jsonl"))
+	writes, diffs, manuals, err := planInitFiles(c, agents, scope, noSkill, noAgents)
+	if err != nil {
+		return fail(err)
+	}
+	if storeExists && len(writes) == 0 && len(manuals) == 0 {
+		return fail(fmt.Errorf("already initialized"))
+	}
+	if len(diffs) > 0 && !update {
+		if confirmFn == nil {
+			return fail(fmt.Errorf("existing files would be modified; re-run with --update"))
+		}
+		ok, err := confirmFn(scopeWord, diffs)
+		if err != nil {
+			return fail(err)
+		}
+		if !ok {
+			return 0
+		}
+	}
+	if initStore != nil {
+		if code := initStore(c.Project); code != 0 {
+			return code
+		}
+	}
+	for _, w := range writes {
+		if err := writeAtomic(w.path, w.data, 0644); err != nil {
 			return fail(err)
 		}
 	}
-	if !noAgents {
-		if err := addAgentBlocks(c, agents, scope, userScope, out); err != nil {
-			return fail(err)
-		}
+	for _, m := range manuals {
+		fmt.Fprint(out, m)
 	}
+	fmt.Fprintln(out, "Done.")
 	return 0
 }

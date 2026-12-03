@@ -153,12 +153,13 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 
 	switch command {
 	case "init":
-		fs, lp := newFlags("init", "igotit init [--no-skill-file] [--no-agents-file] [--user] [--agents LIST]")
-		var noSkill, noAgents, userScope bool
+		fs, lp := newFlags("init", "igotit init [--no-skill-file] [--no-agents-file] [--user] [--update] [--agents LIST]")
+		var noSkill, noAgents, userScope, update bool
 		var agents string
 		fs.BoolVar(&noSkill, "no-skill-file", false, "skip installing the igotit skill file")
 		fs.BoolVar(&noAgents, "no-agents-file", false, "skip injecting the igotit agent instructions block")
 		fs.BoolVar(&userScope, "user", false, "install skill file and agent instructions at user scope")
+		fs.BoolVar(&update, "update", false, "update existing skill or agent instruction files without prompting")
 		fs.StringVar(&agents, "agents", "", "comma-separated agents or 'all' (defaults to detected)")
 		if helped, err := parse(fs, cmdArgs); helped {
 			return 0
@@ -168,7 +169,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if fs.NArg() != 0 {
 			return inputError(fmt.Errorf("init takes no positional arguments"))
 		}
-		_, _, _, _ = noSkill, noAgents, userScope, agents
+		_, _, _, _, _ = noSkill, noAgents, userScope, update, agents
 		base, err := resolveBase(*lp)
 		if err != nil {
 			return runtimeError(err)
@@ -179,7 +180,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if err := initialize(base); err != nil {
 			return runtimeError(err)
 		}
-		fmt.Fprintln(out, "Initialized .igotit/")
+		fmt.Fprintln(out, "Done.")
 		return 0
 
 	case "create":

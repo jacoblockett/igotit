@@ -46,7 +46,8 @@ igotit init
 Optional flags:
 - `--no-skill-file` skips installing the skill file.
 - `--no-agents-file` skips injecting the agent instruction block.
-- `--user` installs the skill file and agent instruction block at user scope (recognizing any existing user-scope installation).
+- `--user` installs the skill file and agent instruction block at user scope.
+- `--update` updates existing skill or agent files that differ from the current version without prompting.
 
 Supported agents: Codex, Claude Code, Cursor, OpenCode, Gemini CLI, and Antigravity.
 
