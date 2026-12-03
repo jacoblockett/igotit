@@ -7,11 +7,13 @@ A local knowledge, task, and codebase graph for AI coding agents. Igotit lets ag
 ### Prebuilt binary
 
 **macOS / Linux**
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jacoblockett/igotit/main/scripts/install.sh | sh
 ```
 
 **Windows (PowerShell)**
+
 ```powershell
 irm https://raw.githubusercontent.com/jacoblockett/igotit/main/scripts/install.ps1 | iex
 ```
@@ -40,6 +42,7 @@ igi init
 ```
 
 `igi init` initializes project memory and prompts you to:
+
 1. Install the `igotit` skill locally in the project or globally at the user level. If a user-level skill is already detected, local installation is noted as optional.
 2. Inject the `igotit` instruction block into your project's `AGENTS.md` or agent-specific rule file so your coding agents use `igi` automatically.
 
@@ -56,13 +59,10 @@ igi remove-agents
 ```
 
 To remove `igi` completely, delete the binary:
+
 - macOS / Linux: `~/.local/bin/igi`
 - Windows: `%LOCALAPPDATA%\Programs\igotit\bin\igi.exe`
 
-## Documentation
+---
 
-- [CLI Reference](skills/igotit/references/cli.md)
-
-## License
-
-- [MIT License](LICENSE)
+[CLI Reference](skills/igotit/references/cli.md) · [MIT License](LICENSE)
