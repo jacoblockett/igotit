@@ -71,4 +71,4 @@ To remove `igotit` completely, delete the binary:
 
 ---
 
-[CLI Reference](skills/igotit/references/cli.md) · [MIT License](LICENSE)
+[CLI Reference](docs/CLI_REFERENCE.md) &middot; [MIT License](LICENSE)

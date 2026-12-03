@@ -7,7 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"igotit/skills"
+	"igotit/assets"
+	"igotit/docs"
 	"io"
 	"io/fs"
 	"os"
@@ -89,21 +90,14 @@ func (c Config) SkillDir(agent, scope string) string {
 	return filepath.Join(base, "skills", "igotit")
 }
 
-// EmbeddedSkillFiles loads the canonical skills/igotit/ files compiled into igotit.
+// EmbeddedSkillFiles returns the skill files compiled into igotit, keyed by
+// their relative paths inside the installed skill directory.
 func EmbeddedSkillFiles() (map[string][]byte, error) {
-	files := map[string][]byte{}
-	err := fs.WalkDir(skills.FS, "igotit", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		b, err := skills.FS.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		files["skills/"+p] = b
-		return nil
-	})
-	return files, err
+	return map[string][]byte{
+		"SKILL.md":               assets.SkillMD,
+		"assets/instructions.md": assets.InstructionsMD,
+		"references/cli.md":      docs.CLIReferenceMD,
+	}, nil
 }
 
 // DetectAgents returns supported agents detected on this machine.
@@ -378,55 +372,14 @@ func stripBlock(before []byte) ([]byte, bool, error) {
 	return after, false, nil
 }
 
-func installSkills(c Config, agents []string, scope string, skipExisting bool, out io.Writer) error {
-	files, err := EmbeddedSkillFiles()
-	if err != nil {
-		return err
-	}
-	exePath, _ := os.Executable()
-	keys := make([]string, 0, len(files))
-	for rel := range files {
-		if strings.HasPrefix(rel, "skills/igotit/") {
-			keys = append(keys, rel)
-		}
-	}
-	sort.Strings(keys)
-	written := map[string]bool{}
-	for _, agent := range orderedAgents(agents) {
-		dir := c.SkillDir(agent, scope)
-		if written[dir] {
-			continue
-		}
-		written[dir] = true
-		if skipExisting && exists(filepath.Join(dir, "SKILL.md")) {
-			fmt.Fprintf(out, "  skill (already installed): %s\n", dir)
-			continue
-		}
-		for _, rel := range keys {
-			dest := filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(rel, "skills/igotit/")))
-			if err := writeAtomic(dest, files[rel], 0644); err != nil {
-				return err
-			}
-		}
-		if exePath != "" {
-			ptr := filepath.Join(dir, "assets", "engine-path.txt")
-			if err := writeAtomic(ptr, []byte(exePath+"\n"), 0644); err != nil {
-				return err
-			}
-		}
-		fmt.Fprintf(out, "  skill: %s\n", dir)
-	}
-	return nil
-}
-
 func addAgentBlocks(c Config, agents []string, scope string, skipExisting bool, out io.Writer) error {
 	files, err := EmbeddedSkillFiles()
 	if err != nil {
 		return err
 	}
-	body := string(files["skills/igotit/assets/instructions.md"])
+	body := string(files["assets/instructions.md"])
 	if body == "" {
-		return fmt.Errorf("embedded instructions.md is missing")
+		return fmt.Errorf("embedded INSTRUCTIONS.md is missing")
 	}
 	staged := map[string]bool{}
 	fileExists := func(p string) bool { return staged[p] || exists(p) }
@@ -572,7 +525,7 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 	inputFail := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 2 }
 
 	name := "add-agents"
-	usage := "igotit add-agents [--agents LIST] [--user] [--skill]"
+	usage := "igotit add-agents [--agents LIST] [--user]"
 	if !add {
 		name = "remove-agents"
 		usage = "igotit remove-agents [--agents LIST] [--user]"
@@ -580,12 +533,9 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 	fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var agentList string
-	var userScope, withSkill bool
+	var userScope bool
 	fs.StringVar(&agentList, "agents", "", "comma-separated agents or 'all' (defaults to detected)")
 	fs.BoolVar(&userScope, "user", false, "target user scope instead of current project")
-	if add {
-		fs.BoolVar(&withSkill, "skill", false, "also install the igotit skill files")
-	}
 	fs.Usage = func() {
 		fmt.Fprintf(out, "Usage: %s\n\nFlags:\n%s", usage, fs.FlagUsages())
 	}
@@ -617,11 +567,6 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 		return inputFail(err)
 	}
 	if add {
-		if withSkill {
-			if err := installSkills(c, agents, scope, false, out); err != nil {
-				return fail(err)
-			}
-		}
 		if err := addAgentBlocks(c, agents, scope, false, out); err != nil {
 			return fail(err)
 		}
@@ -652,9 +597,7 @@ func planInitFiles(c Config, agents []string, scope string, noSkill, noAgents bo
 		exePath, _ := os.Executable()
 		keys := make([]string, 0, len(files))
 		for rel := range files {
-			if strings.HasPrefix(rel, "skills/igotit/") {
-				keys = append(keys, rel)
-			}
+			keys = append(keys, rel)
 		}
 		sort.Strings(keys)
 		seenDir := map[string]bool{}
@@ -665,7 +608,7 @@ func planInitFiles(c Config, agents []string, scope string, noSkill, noAgents bo
 			}
 			seenDir[dir] = true
 			for _, rel := range keys {
-				dest := filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(rel, "skills/igotit/")))
+				dest := filepath.Join(dir, filepath.FromSlash(rel))
 				want := files[rel]
 				before, err := os.ReadFile(dest)
 				if errors.Is(err, os.ErrNotExist) {
@@ -694,9 +637,9 @@ func planInitFiles(c Config, agents []string, scope string, noSkill, noAgents bo
 	}
 
 	if !noAgents {
-		body := string(files["skills/igotit/assets/instructions.md"])
+		body := string(files["assets/instructions.md"])
 		if body == "" {
-			return nil, nil, nil, fmt.Errorf("embedded instructions.md is missing")
+			return nil, nil, nil, fmt.Errorf("embedded INSTRUCTIONS.md is missing")
 		}
 		staged := map[string]bool{}
 		fileExists := func(p string) bool { return staged[p] || exists(p) }

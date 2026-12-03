@@ -17,7 +17,7 @@ Use `igotit --help`, `igotit <command> --help`, or `igotit -v` / `igotit --versi
 | Command | Purpose |
 | --- | --- |
 | `init [--no-skill-file] [--no-agents-file] [--user] [--update] [--agents LIST]` | Initialize `.igotit/`, skill file, and agent instructions. |
-| `add-agents [--agents LIST] [--user] [--skill]` | Inject `igotit` instructions into agent files. |
+| `add-agents [--agents LIST] [--user]` | Inject `igotit` instructions into agent files. |
 | `remove-agents [--agents LIST] [--user]` | Remove injected `igotit` instructions from agent files. |
 | `create file <PATH> <TITLE> ...` | Track a file or directory node. |
 | `create contract <KIND:NAME> <TITLE> ...` | Create a contract node. |

@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"flag"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,7 +51,7 @@ func build(out string, targets []string, tag string) error {
 	}
 	defer os.RemoveAll(tmp)
 	base := map[string][]byte{}
-	for _, name := range []string{"LICENSE", "README.md"} {
+	for _, name := range []string{"LICENSE", "README.md", "docs/CLI_REFERENCE.md", "assets/SKILL.md", "assets/INSTRUCTIONS.md"} {
 		b, err := os.ReadFile(name)
 		if err != nil {
 			return err
@@ -65,25 +64,6 @@ func build(out string, targets []string, tag string) error {
 			return err
 		}
 		base[name] = b
-	}
-	err = filepath.WalkDir("skills/igotit", func(name string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.Type()&os.ModeSymlink != 0 {
-			return fmt.Errorf("symlink in skill package: %s", name)
-		}
-		if !d.IsDir() {
-			b, err := os.ReadFile(name)
-			if err != nil {
-				return err
-			}
-			base[filepath.ToSlash(name)] = b
-		}
-		return nil
-	})
-	if err != nil {
-		return err
 	}
 	var sums strings.Builder
 	seen := map[string]bool{}
