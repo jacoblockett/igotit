@@ -194,7 +194,10 @@ The canonical skill is `skills/igi/SKILL.md`, with references and an instruction
 
 ## 8. Verification Matrix & Completion Gate
 
-Codex Goal Mode is complete **only** when `go test -race ./... && CGO_ENABLED=0 go build -o igi ./cmd/igi` exits `0` and automated tests verify every case below:
+The engine gate is `go test -race ./...` plus a CGO-disabled build under `.build/`.
+The separate setup and release gates are documented in [manual releases](releasing.md);
+`go run ./cmd/igi-release` builds both executables for the supported release targets.
+No build output belongs at the repository root. Automated engine tests verify every case below:
 
 | # | Given | When | Then |
 | :--- | :--- | :--- | :--- |
