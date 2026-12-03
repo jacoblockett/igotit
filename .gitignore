@@ -1,6 +1,6 @@
 /.build/
-/igi
-/igi.exe
+/igotit
+/igotit.exe
 *.test
 /docs/releasing.md
 /docs/specification.md

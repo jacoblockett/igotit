@@ -1,4 +1,4 @@
-package igi
+package igotit
 
 import (
 	"bytes"
@@ -16,14 +16,14 @@ import (
 func TestApplyPreservesRuntimeErrorClassification(t *testing.T) {
 	root := fresh(t)
 	apply(t, root, `{"op":"upsert","id":"f:missing.go","title":"Missing file"}`)
-	before := read(t, filepath.Join(root, ".igi", "ledger.jsonl"))
+	before := read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))
 	var out, stderr bytes.Buffer
 	code := Run(root, []string{"batch"}, strings.NewReader(`{"op":"verify","ids":["f:missing.go"]}`), &out, &stderr)
 	if code != 1 {
 		t.Fatalf("missing disk evidence is an I/O error, got %d: %s", code, stderr.String())
 	}
 	has(t, stderr.String(), "line 1:")
-	if !bytes.Equal(before, read(t, filepath.Join(root, ".igi", "ledger.jsonl"))) {
+	if !bytes.Equal(before, read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))) {
 		t.Fatal("failed verify changed ledger")
 	}
 }
@@ -33,7 +33,7 @@ func TestImportedNodesMayOmitMetadata(t *testing.T) {
 	put(t, root, "a.go", "content")
 	apply(t, root, `{"op":"upsert","id":"f:a.go","title":"Entry"}
 {"op":"upsert","id":"k:trap","title":"Warning"}`)
-	g, err := decodeLedger(read(t, filepath.Join(root, ".igi", "ledger.jsonl")))
+	g, err := decodeLedger(read(t, filepath.Join(root, ".igotit", "ledger.jsonl")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestImportedNodesMayOmitMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	put(t, root, ".igi/ledger.jsonl", string(ledger))
+	put(t, root, ".igotit/ledger.jsonl", string(ledger))
 	apply(t, root, `{"op":"verify","ids":["f:a.go"]}
 {"op":"edge","src":"k:trap","rel":"warns","dst":"f:a.go"}`)
 	run(t, root, "", 0, "check")
@@ -177,7 +177,7 @@ func TestOrphanAttemptDoesNotCrashRebuild(t *testing.T) {
 	root := fresh(t)
 	orphan := &Attempt{ID: 1, Task: "t:missing", Tried: "X", Outcome: "Y", CreatedAt: now()}
 	b, _ := json.Marshal(Record{Type: "attempt", ID: "00000000000000000001", Attempt: orphan})
-	put(t, root, ".igi/ledger.jsonl", string(b)+"\n")
+	put(t, root, ".igotit/ledger.jsonl", string(b)+"\n")
 	has(t, run(t, root, "", 3, "check"), "[ORPHAN] attempt 1 on missing task t:missing")
 }
 
@@ -185,8 +185,8 @@ func TestInitGuardrails(t *testing.T) {
 	root := fresh(t)
 	sub := filepath.Join(root, "sub", "dir")
 	put(t, root, "sub/dir/a.go", "package dir")
-	// Nested init inside an ancestor .igi is rejected with exit 2.
-	has(t, run(t, sub, "", 2, "init"), "ancestor directory already has .igi")
+	// Nested init inside an ancestor .igotit is rejected with exit 2.
+	has(t, run(t, sub, "", 2, "init"), "ancestor directory already has .igotit")
 	// Re-running init in the existing root remains idempotent.
 	run(t, root, "", 0, "init")
 }
@@ -297,7 +297,7 @@ func TestConcurrentReadersAndWriters(t *testing.T) {
 	root := fresh(t)
 	apply(t, root, `{"op":"upsert","id":"k:seed","title":"Seed knowledge","pinned":true,"tags":["core"]}`)
 	// Delete cache.db so concurrent readers also exercise safe shared->exclusive rebuild upgrade.
-	if err := os.Remove(filepath.Join(root, ".igi", "cache.db")); err != nil {
+	if err := os.Remove(filepath.Join(root, ".igotit", "cache.db")); err != nil {
 		t.Fatal(err)
 	}
 	const writers = 12
@@ -348,7 +348,7 @@ func TestAgentBloatGuardrails(t *testing.T) {
 	root := fresh(t)
 	apply(t, root, `{"op":"upsert","id":"d:old","title":"Old"}
 {"op":"upsert","id":"t:a","title":"Task"}`)
-	before := read(t, filepath.Join(root, ".igi", "ledger.jsonl"))
+	before := read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))
 	tooManyTags := make([]string, maxTagCount+1)
 	for i := range tooManyTags {
 		tooManyTags[i] = fmt.Sprintf("tag%d", i)
@@ -367,7 +367,7 @@ func TestAgentBloatGuardrails(t *testing.T) {
 	}
 	for _, batch := range invalid {
 		run(t, root, batch, 2, "batch")
-		if !bytes.Equal(before, read(t, filepath.Join(root, ".igi", "ledger.jsonl"))) {
+		if !bytes.Equal(before, read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))) {
 			t.Fatalf("guardrail failure mutated ledger on %s", batch[:min(len(batch), 80)])
 		}
 	}

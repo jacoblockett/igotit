@@ -1,22 +1,22 @@
 # Igotit CLI reference
 
 ```text
-igi [--path PATH] <command>
+igotit [--path PATH] <command>
 ```
 
-Use `igi --help`, `igi <command> --help`, or `igi --version` for exact syntax.
+Use `igotit --help`, `igotit <command> --help`, or `igotit -v` / `igotit --version` for exact syntax.
 
 ## Global options
 
 | Option | Purpose |
 | --- | --- |
-| `--path PATH` | Project root or `.igi` directory. Defaults to the current folder or a parent folder containing `.igi`. |
+| `--path PATH` | Project root or `.igotit` directory. Defaults to the current folder or a parent folder containing `.igotit`. |
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `init [--quiet]` | Initialize `.igi/` and optionally configure project agents. |
+| `init [--quiet]` | Initialize `.igotit/` and optionally configure project agents. |
 | `add-agents [--agents LIST] [--scope project\|user] [--skill]` | Inject `igotit` instructions into agent files. |
 | `remove-agents [--agents LIST] [--scope project\|user]` | Remove injected `igotit` instructions from agent files. |
 | `create file <PATH> <TITLE> ...` | Track a file or directory node. |

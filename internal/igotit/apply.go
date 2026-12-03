@@ -1,4 +1,4 @@
-package igi
+package igotit
 
 import (
 	"encoding/json"

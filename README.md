@@ -18,7 +18,7 @@ curl -fsSL https://raw.githubusercontent.com/jacoblockett/igotit/main/scripts/in
 irm https://raw.githubusercontent.com/jacoblockett/igotit/main/scripts/install.ps1 | iex
 ```
 
-Restart your terminal after installing so `igi` is on your `PATH`.
+Restart your terminal after installing so `igotit` is on your `PATH`.
 
 ### Build from source
 
@@ -27,10 +27,10 @@ Requires Go 1.27+.
 ```sh
 git clone https://github.com/jacoblockett/igotit.git
 cd igotit
-CGO_ENABLED=0 go build -o igi ./cmd/igi
+CGO_ENABLED=0 go build -o igotit ./cmd/igotit
 ```
 
-Move the resulting `igi` binary onto your `PATH`.
+Move the resulting `igotit` binary onto your `PATH`.
 
 ### Initialize a project
 
@@ -38,31 +38,31 @@ Navigate to the project you want to track and run:
 
 ```sh
 cd your-project
-igi init
+igotit init
 ```
 
-`igi init` initializes project memory and prompts you to:
+`igotit init` initializes project memory and prompts you to:
 
 1. Install the `igotit` skill locally in the project or globally at the user level. If a user-level skill is already detected, local installation is noted as optional.
-2. Inject the `igotit` instruction block into your project's `AGENTS.md` or agent-specific rule file so your coding agents use `igi` automatically.
+2. Inject the `igotit` instruction block into your project's `AGENTS.md` or agent-specific rule file so your coding agents use `igotit` automatically.
 
 Supported agents: Codex, Claude Code, Cursor, OpenCode, Gemini CLI, and Antigravity.
 
 ## Updating and Uninstall
 
-To update `igi`, re-run the installation command above.
+To update `igotit`, re-run the installation command above.
 
 To remove the injected instruction block from a project's agent files without touching project memory:
 
 ```sh
-igi remove-agents
+igotit remove-agents
 ```
 
-To remove `igi` completely, delete the binary:
+To remove `igotit` completely, delete the binary:
 
-- macOS / Linux: `~/.local/bin/igi`
-- Windows: `%LOCALAPPDATA%\Programs\igotit\bin\igi.exe`
+- macOS / Linux: `~/.local/bin/igotit`
+- Windows: `%LOCALAPPDATA%\Programs\igotit\bin\igotit.exe`
 
 ---
 
-[CLI Reference](skills/igotit/references/cli.md) · [MIT License](LICENSE)
+[CLI Reference](skills/igotit/references/cli.md) Â· [MIT License](LICENSE)

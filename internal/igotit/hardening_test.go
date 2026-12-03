@@ -1,4 +1,4 @@
-package igi
+package igotit
 
 import (
 	"bytes"
@@ -79,11 +79,11 @@ func TestInvalidOperationsPreserveState(t *testing.T) {
 		`{"op":"archive","ids":["t:missing"]}`, `{"op":"delete","ids":["t:missing"]}`,
 		`{"op":"upsert","id":"t:a","title":"x"} {"op":"delete","ids":["t:a"]}`,
 	}
-	ledger := read(t, filepath.Join(root, ".igi", "ledger.jsonl"))
-	cache := read(t, filepath.Join(root, ".igi", "cache.db"))
+	ledger := read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))
+	cache := read(t, filepath.Join(root, ".igotit", "cache.db"))
 	for _, batch := range invalid {
 		has(t, run(t, root, batch, 2, "batch"), "line 1:")
-		if !bytes.Equal(ledger, read(t, filepath.Join(root, ".igi", "ledger.jsonl"))) || !bytes.Equal(cache, read(t, filepath.Join(root, ".igi", "cache.db"))) {
+		if !bytes.Equal(ledger, read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))) || !bytes.Equal(cache, read(t, filepath.Join(root, ".igotit", "cache.db"))) {
 			t.Fatalf("mutated state on %s", batch)
 		}
 	}
@@ -97,11 +97,11 @@ func TestDeleteCascadeAndOrphanAudit(t *testing.T) {
 {"op":"attempt","task":"t:a","tried":"X","outcome":"Failed"}
 {"op":"delete","ids":["t:a"]}`)
 	lacks(t, run(t, root, "", 0, "show", "t:b"), "t:a")
-	lacks(t, string(read(t, filepath.Join(root, ".igi", "ledger.jsonl"))), "remove-me", "attempt", "t:a")
+	lacks(t, string(read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))), "remove-me", "attempt", "t:a")
 	orphan := &Edge{"t:missing", "t:b", "blocks", now()}
 	b, _ := json.Marshal(Record{Type: "edge", ID: edgeID(orphan.Src, orphan.Dst, orphan.Rel), Edge: orphan})
-	ledger := read(t, filepath.Join(root, ".igi", "ledger.jsonl"))
-	put(t, root, ".igi/ledger.jsonl", string(ledger)+string(b)+"\n")
+	ledger := read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))
+	put(t, root, ".igotit/ledger.jsonl", string(ledger)+string(b)+"\n")
 	has(t, run(t, root, "", 3, "check", "--json"), "[ORPHAN]")
 	apply(t, root, `{"op":"unedge","src":"t:missing","dst":"t:b","rel":"blocks"}`)
 	run(t, root, "", 0, "check")
@@ -139,10 +139,10 @@ func TestConcurrentWriters(t *testing.T) {
 }
 
 func TestProcessLockHelper(t *testing.T) {
-	if os.Getenv("IGI_LOCK_TEST") != "1" {
+	if os.Getenv("IGOTIT_LOCK_TEST") != "1" {
 		return
 	}
-	s, err := openStore(os.Getenv("IGI_TEST_ROOT"))
+	s, err := openStore(os.Getenv("IGOTIT_TEST_ROOT"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -157,7 +157,7 @@ func TestLockReleasedOnProcessExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(exe, "-test.run=^TestProcessLockHelper$")
-	cmd.Env = append(os.Environ(), "IGI_LOCK_TEST=1", "IGI_TEST_ROOT="+root)
+	cmd.Env = append(os.Environ(), "IGOTIT_LOCK_TEST=1", "IGOTIT_TEST_ROOT="+root)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("lock subprocess: %v: %s", err, out)
 	}
@@ -167,20 +167,20 @@ func TestLockReleasedOnProcessExit(t *testing.T) {
 func TestCacheTracksExternalLedgerChangeAndCorruption(t *testing.T) {
 	root := fresh(t)
 	apply(t, root, `{"op":"upsert","id":"k:a","title":"Before","pinned":true}`)
-	ledger := read(t, filepath.Join(root, ".igi", "ledger.jsonl"))
-	put(t, root, ".igi/ledger.jsonl", strings.ReplaceAll(string(ledger), "Before", "After"))
+	ledger := read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))
+	put(t, root, ".igotit/ledger.jsonl", strings.ReplaceAll(string(ledger), "Before", "After"))
 	has(t, run(t, root, "", 0, "search", "After"), "k:a")
 	lacks(t, run(t, root, "", 0, "search", "Before"), "k:a")
-	put(t, root, ".igi/cache.db", "this is not sqlite")
+	put(t, root, ".igotit/cache.db", "this is not sqlite")
 	has(t, run(t, root, "", 0, "brief"), "After")
-	ledger = read(t, filepath.Join(root, ".igi", "ledger.jsonl"))
-	put(t, root, ".igi/ledger.jsonl", string(ledger)+"{bad\n")
+	ledger = read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))
+	put(t, root, ".igotit/ledger.jsonl", string(ledger)+"{bad\n")
 	var out, stderr bytes.Buffer
 	if code := Run(root, []string{"brief"}, strings.NewReader(""), &out, &stderr); code != 1 {
 		t.Fatal(code)
 	}
 	has(t, stderr.String(), "ledger line 2")
-	if !bytes.Equal(read(t, filepath.Join(root, ".igi", "ledger.jsonl")), append(ledger, []byte("{bad\n")...)) {
+	if !bytes.Equal(read(t, filepath.Join(root, ".igotit", "ledger.jsonl")), append(ledger, []byte("{bad\n")...)) {
 		t.Fatal("damaged ledger was overwritten")
 	}
 }

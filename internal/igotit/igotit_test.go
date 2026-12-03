@@ -1,4 +1,4 @@
-package igi
+package igotit
 
 import (
 	"bytes"
@@ -17,7 +17,7 @@ func run(t *testing.T, root, input string, want int, args ...string) string {
 	var out, stderr bytes.Buffer
 	code := Run(root, args, strings.NewReader(input), &out, &stderr)
 	if code != want {
-		t.Fatalf("igi %v: exit %d, want %d\nstdout: %s\nstderr: %s", args, code, want, out.String(), stderr.String())
+		t.Fatalf("igotit %v: exit %d, want %d\nstdout: %s\nstderr: %s", args, code, want, out.String(), stderr.String())
 	}
 	if code == 2 {
 		return stderr.String()
@@ -72,7 +72,7 @@ func TestMatrix1Bootstrap(t *testing.T) {
 	for range 2 {
 		run(t, root, "", 0, "init")
 	}
-	for _, p := range []string{".igi/ledger.jsonl", ".igi/cache.db", ".igi/.gitignore"} {
+	for _, p := range []string{".igotit/ledger.jsonl", ".igotit/cache.db", ".igotit/.gitignore"} {
 		read(t, filepath.Join(root, filepath.FromSlash(p)))
 	}
 	if got := string(read(t, filepath.Join(root, "AGENTS.md"))); got != "# Existing instructions\n" {
@@ -83,16 +83,18 @@ func TestMatrix1Bootstrap(t *testing.T) {
 	}
 	run(t, root, "", 2, "init", "--skill")
 	run(t, root, "", 2, "init", "--agents-md")
-	has(t, run(t, root, "", 0, "--version"), "igi "+buildinfo.Tag)
-	ignore := string(read(t, filepath.Join(root, ".igi", ".gitignore")))
-	has(t, ignore, "cache.db\n", "cache.db-wal\n", "cache.db-shm\n", ".lock\n")
+	has(t, run(t, root, "", 0, "--version"), "igotit "+buildinfo.Tag)
+	has(t, run(t, root, "", 0, "-v"), "igotit "+buildinfo.Tag)
+	has(t, run(t, root, "", 0, "version"), "igotit "+buildinfo.Tag)
+	ignore := string(read(t, filepath.Join(root, ".igotit", ".gitignore")))
+	has(t, ignore, "cache.db\n", "cache.db-wal\n", "cache.db-shm\n", ".lock\n", ".igotit-tmp-*\n")
 }
 
 func TestMatrix2CacheRebuild(t *testing.T) {
 	root := fresh(t)
 	apply(t, root, `{"op":"upsert","id":"k:rule","title":"A pinned rule","pinned":true,"tags":["rules"]}`)
 	before := run(t, root, "", 0, "brief", "--json")
-	if err := os.Remove(filepath.Join(root, ".igi", "cache.db")); err != nil {
+	if err := os.Remove(filepath.Join(root, ".igotit", "cache.db")); err != nil {
 		t.Fatal(err)
 	}
 	if after := run(t, root, "", 0, "brief", "--json"); before != after {
@@ -131,24 +133,24 @@ func TestMatrix2CacheRebuild(t *testing.T) {
 func TestMatrix3InvalidBatchIsAtomic(t *testing.T) {
 	root := fresh(t)
 	apply(t, root, `{"op":"upsert","id":"t:existing","title":"Existing task"}`)
-	ledger := read(t, filepath.Join(root, ".igi", "ledger.jsonl"))
-	cache := read(t, filepath.Join(root, ".igi", "cache.db"))
+	ledger := read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))
+	cache := read(t, filepath.Join(root, ".igotit", "cache.db"))
 	batch := "{\"op\":\"upsert\",\"id\":\"t:ok\",\"title\":\"Valid\"}\n\n{\"op\":\"upsert\",\"id\":\"t:bad\",\"status\":\"bogus\"}\n"
 	has(t, run(t, root, batch, 2, "batch"), "line 3:")
-	if !bytes.Equal(ledger, read(t, filepath.Join(root, ".igi", "ledger.jsonl"))) || !bytes.Equal(cache, read(t, filepath.Join(root, ".igi", "cache.db"))) {
+	if !bytes.Equal(ledger, read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))) || !bytes.Equal(cache, read(t, filepath.Join(root, ".igotit", "cache.db"))) {
 		t.Fatal("invalid batch mutated state")
 	}
 	// A stale cache must also remain byte-for-byte unchanged on invalid input.
-	put(t, root, ".igi/ledger.jsonl", string(ledger)+"\n")
+	put(t, root, ".igotit/ledger.jsonl", string(ledger)+"\n")
 	has(t, run(t, root, batch, 2, "batch"), "line 3:")
-	if !bytes.Equal(cache, read(t, filepath.Join(root, ".igi", "cache.db"))) {
+	if !bytes.Equal(cache, read(t, filepath.Join(root, ".igotit", "cache.db"))) {
 		t.Fatal("invalid batch repaired cache")
 	}
-	if err := os.Remove(filepath.Join(root, ".igi", "cache.db")); err != nil {
+	if err := os.Remove(filepath.Join(root, ".igotit", "cache.db")); err != nil {
 		t.Fatal(err)
 	}
 	run(t, root, batch, 2, "batch")
-	if _, err := os.Stat(filepath.Join(root, ".igi", "cache.db")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".igotit", "cache.db")); !os.IsNotExist(err) {
 		t.Fatal("invalid batch created cache")
 	}
 }
@@ -204,7 +206,7 @@ func TestMatrix7FTSSanitization(t *testing.T) {
 	for _, q := range []string{"wrong_term", "Archived votes table"} {
 		has(t, run(t, root, "", 0, "search", q), "k:term")
 	}
-	for _, q := range []string{"POST /api/votes", "c:route:foo", "foo-bar", `"unbalanced`, "* OR NOT (", ":", "🤖"} {
+	for _, q := range []string{"POST /api/votes", "c:route:foo", "foo-bar", `"unbalanced`, "* OR NOT (", ":", "ðŸ¤–"} {
 		run(t, root, "", 0, "search", q)
 	}
 	has(t, run(t, root, "", 0, "search", "POST /api/votes"), "c:route:POST/api/votes")
@@ -294,7 +296,7 @@ func TestCanonicalLedgerAndPreservation(t *testing.T) {
 {"op":"upsert","id":"t:auto","title":"Generated"}
 {"op":"upsert","id":"k:a","title":"First"}
 {"op":"upsert","id":"k:z","pinned":true}`)
-	ledger := read(t, filepath.Join(root, ".igi", "ledger.jsonl"))
+	ledger := read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))
 	keys := []string{}
 	for _, line := range strings.Split(strings.TrimSpace(string(ledger)), "\n") {
 		var r Record
@@ -311,9 +313,9 @@ func TestCanonicalLedgerAndPreservation(t *testing.T) {
 	}
 	out := run(t, root, "", 0, "show", "k:z", "--json")
 	has(t, out, "Full body", "alias", `"tags":["a","z"]`)
-	before := read(t, filepath.Join(root, ".igi", "cache.db"))
+	before := read(t, filepath.Join(root, ".igotit", "cache.db"))
 	run(t, root, `{"op":"upsert","id":"t:dry","title":"Not written"}`, 0, "batch", "--dry-run", "--json")
-	if !bytes.Equal(ledger, read(t, filepath.Join(root, ".igi", "ledger.jsonl"))) || !bytes.Equal(before, read(t, filepath.Join(root, ".igi", "cache.db"))) {
+	if !bytes.Equal(ledger, read(t, filepath.Join(root, ".igotit", "ledger.jsonl"))) || !bytes.Equal(before, read(t, filepath.Join(root, ".igotit", "cache.db"))) {
 		t.Fatal("dry-run mutated state")
 	}
 }

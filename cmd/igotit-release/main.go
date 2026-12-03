@@ -1,4 +1,4 @@
-// igi-release prepares archives locally. Publishing is a separate manual gh action.
+// igotit-release prepares archives locally. Publishing is a separate manual gh action.
 package main
 
 import (
@@ -100,7 +100,7 @@ func build(out string, targets []string, tag string) error {
 		for name, b := range base {
 			files[name] = b
 		}
-		for _, command := range []string{"igi"} {
+		for _, command := range []string{"igotit"} {
 			name := command
 			if parts[0] == "windows" {
 				name += ".exe"
@@ -174,7 +174,7 @@ func sortedKeys(files map[string][]byte) []string {
 	return keys
 }
 func executable(name string) bool {
-	return name == "igi" || name == "install.sh" || strings.HasSuffix(name, ".exe")
+	return name == "igotit" || name == "install.sh" || strings.HasSuffix(name, ".exe")
 }
 func zipFiles(files map[string][]byte) ([]byte, error) {
 	var b bytes.Buffer

@@ -1,4 +1,4 @@
-package igi
+package igotit
 
 import (
 	"database/sql"
@@ -44,12 +44,12 @@ func findRoot(cwd string) (string, error) {
 		return "", err
 	}
 	for {
-		if info, err := os.Stat(filepath.Join(root, ".igi")); err == nil && info.IsDir() {
+		if info, err := os.Stat(filepath.Join(root, ".igotit")); err == nil && info.IsDir() {
 			return root, nil
 		}
 		parent := filepath.Dir(root)
 		if parent == root {
-			return "", fmt.Errorf("no .igi directory found; run igi init")
+			return "", fmt.Errorf("no .igotit directory found; run igotit init")
 		}
 		root = parent
 	}
@@ -68,7 +68,7 @@ func acquireLock(f *os.File, exclusive bool) error {
 			return nil
 		}
 		if !lockBusy(err) || time.Now().After(deadline) {
-			return fmt.Errorf("lock .igi: %w", err)
+			return fmt.Errorf("lock .igotit: %w", err)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -81,7 +81,7 @@ func openStoreRead(root string) (*Store, error) {
 	return openStoreMode(root, false, false)
 }
 func openStoreMode(root string, create, exclusive bool) (*Store, error) {
-	f, err := os.OpenFile(filepath.Join(root, ".igi", ".lock"), os.O_CREATE|os.O_RDWR, 0600)
+	f, err := os.OpenFile(filepath.Join(root, ".igotit", ".lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}
@@ -94,9 +94,9 @@ func openStoreMode(root string, create, exclusive bool) (*Store, error) {
 		resolved = root
 	}
 	s := &Store{Root: root, resolvedRoot: resolved, lock: f, exclusive: exclusive}
-	s.Ledger, err = os.ReadFile(filepath.Join(root, ".igi", "ledger.jsonl"))
+	s.Ledger, err = os.ReadFile(filepath.Join(root, ".igotit", "ledger.jsonl"))
 	if create && errors.Is(err, os.ErrNotExist) {
-		err = atomicWrite(filepath.Join(root, ".igi", "ledger.jsonl"), []byte{}, 0644)
+		err = atomicWrite(filepath.Join(root, ".igotit", "ledger.jsonl"), []byte{}, 0644)
 		s.Ledger = []byte{}
 	}
 	if err == nil {
@@ -121,7 +121,7 @@ func (s *Store) upgradeExclusive() error {
 		return err
 	}
 	s.exclusive = true
-	b, err := os.ReadFile(filepath.Join(s.Root, ".igi", "ledger.jsonl"))
+	b, err := os.ReadFile(filepath.Join(s.Root, ".igotit", "ledger.jsonl"))
 	if err != nil {
 		return err
 	}
@@ -156,7 +156,7 @@ func (s *Store) commit() error {
 	if err := s.rebuild(b); err != nil {
 		return err
 	}
-	if err := atomicWrite(filepath.Join(s.Root, ".igi", "ledger.jsonl"), b, 0644); err != nil {
+	if err := atomicWrite(filepath.Join(s.Root, ".igotit", "ledger.jsonl"), b, 0644); err != nil {
 		// Restore the old derived state when publication fails.
 		old := s.Graph
 		s.Graph, _ = decodeLedger(s.Ledger)
@@ -169,7 +169,7 @@ func (s *Store) commit() error {
 }
 
 func atomicWrite(name string, b []byte, mode os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(name), ".igi-tmp-*")
+	f, err := os.CreateTemp(filepath.Dir(name), ".igotit-tmp-*")
 	if err != nil {
 		return err
 	}
@@ -211,7 +211,7 @@ CREATE VIRTUAL TABLE search_fts USING fts5(node_id UNINDEXED,kind UNINDEXED,titl
 `
 
 func (s *Store) connect() error {
-	dsn := filepath.Join(s.Root, ".igi", "cache.db") + "?_pragma=busy_timeout(5000)"
+	dsn := filepath.Join(s.Root, ".igotit", "cache.db") + "?_pragma=busy_timeout(5000)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return err
@@ -230,7 +230,7 @@ func (s *Store) openDB() error {
 		return nil
 	}
 	if !s.exclusive {
-		if _, statErr := os.Stat(filepath.Join(s.Root, ".igi", "cache.db")); errors.Is(statErr, os.ErrNotExist) {
+		if _, statErr := os.Stat(filepath.Join(s.Root, ".igotit", "cache.db")); errors.Is(statErr, os.ErrNotExist) {
 			if upErr := s.upgradeExclusive(); upErr != nil {
 				return upErr
 			}
@@ -250,7 +250,7 @@ func (s *Store) openDB() error {
 			}
 		}
 		for _, suffix := range []string{"", "-wal", "-shm"} {
-			p := filepath.Join(s.Root, ".igi", "cache.db"+suffix)
+			p := filepath.Join(s.Root, ".igotit", "cache.db"+suffix)
 			if rmErr := os.Remove(p); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 				return rmErr
 			}

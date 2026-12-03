@@ -33,25 +33,25 @@ add_to_path() {
 install_binary() {
   src="$1"
   mkdir -p "$BIN_DIR"
-  tmp="${BIN_DIR}/.igi-install-$$"
+  tmp="${BIN_DIR}/.igotit-install-$$"
   cp "$src" "$tmp"
   chmod 0755 "$tmp"
-  mv -f "$tmp" "${BIN_DIR}/igi"
+  mv -f "$tmp" "${BIN_DIR}/igotit"
   add_to_path
-  echo "Installed igi to ${BIN_DIR}/igi"
-  echo "Restart your terminal, then run 'igi init' inside your project."
+  echo "Installed igotit to ${BIN_DIR}/igotit"
+  echo "Restart your terminal, then run 'igotit init' inside your project."
 }
 
 if [ -n "${0:-}" ] && [ -f "$0" ]; then
   script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-  if [ -x "$script_dir/igi" ] && [ -f "$script_dir/checksums.txt" ]; then
-    expected=$(awk '$2 == "igi" { print $1 }' "$script_dir/checksums.txt")
-    actual=$(sha256_file "$script_dir/igi")
+  if [ -x "$script_dir/igotit" ] && [ -f "$script_dir/checksums.txt" ]; then
+    expected=$(awk '$2 == "igotit" { print $1 }' "$script_dir/checksums.txt")
+    actual=$(sha256_file "$script_dir/igotit")
     if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
-      echo 'igi checksum mismatch. Re-extract a complete trusted release archive.' >&2
+      echo 'igotit checksum mismatch. Re-extract a complete trusted release archive.' >&2
       exit 1
     fi
-    install_binary "$script_dir/igi"
+    install_binary "$script_dir/igotit"
     exit 0
   fi
 fi
@@ -87,4 +87,4 @@ fi
 
 mkdir -p "${tmpdir}/pkg"
 tar -xzf "${tmpdir}/${archive}" -C "${tmpdir}/pkg"
-install_binary "${tmpdir}/pkg/igi"
+install_binary "${tmpdir}/pkg/igotit"

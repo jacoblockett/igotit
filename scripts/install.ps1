@@ -21,26 +21,26 @@ function Add-ToUserPath {
     [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), 'User')
 }
 
-function Install-IgiBinary {
+function Install-IgotitBinary {
     param([string]$SourceExe)
     New-Item -ItemType Directory -Path $binDir -Force | Out-Null
-    $destExe = Join-Path $binDir 'igi.exe'
+    $destExe = Join-Path $binDir 'igotit.exe'
     Copy-Item -LiteralPath $SourceExe -Destination $destExe -Force
     Add-ToUserPath -Dir $binDir
-    Write-Host "Installed igi to $destExe"
-    Write-Host "Restart your terminal, then run 'igi init' inside your project."
+    Write-Host "Installed igotit to $destExe"
+    Write-Host "Restart your terminal, then run 'igotit init' inside your project."
 }
 
 if ($PSScriptRoot) {
-    $localIgi = Join-Path $PSScriptRoot 'igi.exe'
+    $localIgotit = Join-Path $PSScriptRoot 'igotit.exe'
     $localSums = Join-Path $PSScriptRoot 'checksums.txt'
-    if ((Test-Path -LiteralPath $localIgi -PathType Leaf) -and (Test-Path -LiteralPath $localSums -PathType Leaf)) {
-        $checks = @(Get-Content -LiteralPath $localSums | Where-Object { $_ -match '^[0-9a-f]{64}  igi\.exe$' })
+    if ((Test-Path -LiteralPath $localIgotit -PathType Leaf) -and (Test-Path -LiteralPath $localSums -PathType Leaf)) {
+        $checks = @(Get-Content -LiteralPath $localSums | Where-Object { $_ -match '^[0-9a-f]{64}  igotit\.exe$' })
         if ($checks.Count -ne 1 -or
-            (Get-FileHash -LiteralPath $localIgi -Algorithm SHA256).Hash.ToLowerInvariant() -ne $checks[0].Substring(0, 64)) {
-            throw 'igi.exe checksum mismatch. Re-extract a complete trusted release archive.'
+            (Get-FileHash -LiteralPath $localIgotit -Algorithm SHA256).Hash.ToLowerInvariant() -ne $checks[0].Substring(0, 64)) {
+            throw 'igotit.exe checksum mismatch. Re-extract a complete trusted release archive.'
         }
-        Install-IgiBinary -SourceExe $localIgi
+        Install-IgotitBinary -SourceExe $localIgotit
         exit 0
     }
 }
@@ -75,7 +75,7 @@ try {
 
     $pkg = Join-Path $tmp 'pkg'
     Expand-Archive -LiteralPath $archivePath -DestinationPath $pkg -Force
-    Install-IgiBinary -SourceExe (Join-Path $pkg 'igi.exe')
+    Install-IgotitBinary -SourceExe (Join-Path $pkg 'igotit.exe')
 } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

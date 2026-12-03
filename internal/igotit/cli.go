@@ -1,4 +1,4 @@
-package igi
+package igotit
 
 import (
 	"bytes"
@@ -16,15 +16,17 @@ import (
 	"github.com/spf13/pflag"
 )
 
-const topHelp = `igi — local knowledge, task, and codebase graph
+const topHelp = `igotit â€” local knowledge, task, and codebase graph
 
-Usage: igi [--path PATH] <command> [arguments] [flags]
+Usage: igotit [--path PATH] <command> [arguments] [flags]
 
 Global options:
-  --path PATH   project root or .igi directory
+  --path PATH     project root or .igotit directory
+  -v, --version   print version
+  -h, --help      show help
 
 Project & agent integration:
-  init          initialize .igi/ (and optionally configure agents)
+  init          initialize .igotit/ (and optionally configure agents)
   add-agents    inject igotit instructions into project agent files
   remove-agents remove injected igotit instructions from project agent files
 
@@ -50,14 +52,14 @@ Query & audit:
   status        summarize graph counts, drift, and active tags
   check         validate invariants, drift, cycles, and unmapped git files
 
-Use "igi help <command>" or "igi <command> --help" for command options.
+Use "igotit help <command>" or "igotit <command> --help" for command options.
 Exit codes: 0 success, 1 runtime/I/O, 2 invalid input, 3 audit issues.
 `
 
 // Run is the CLI boundary; the graph/storage layer has no process-global state.
 func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
-	runtimeError := func(err error) int { fmt.Fprintf(stderr, "igi: %v\n", err); return 1 }
-	inputError := func(err error) int { fmt.Fprintf(stderr, "igi: %v\n", err); return 2 }
+	runtimeError := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 1 }
+	inputError := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 2 }
 
 	// Extract global --path before command name while preserving subcommand flags.
 	pathOverride := ""
@@ -88,8 +90,8 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		fmt.Fprint(out, topHelp)
 		return 0
 	}
-	if args[0] == "--version" || args[0] == "version" {
-		fmt.Fprintln(out, "igi "+buildinfo.Tag)
+	if args[0] == "--version" || args[0] == "-v" || args[0] == "version" {
+		fmt.Fprintln(out, "igotit "+buildinfo.Tag)
 		return 0
 	}
 	if args[0] == "--help" || args[0] == "-h" {
@@ -107,7 +109,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 	command := args[0]
 	cmdArgs := args[1:]
 
-	// Resolve working directory override from --path (accepts root or .igi dir).
+	// Resolve working directory override from --path (accepts root or .igotit dir).
 	resolveBase := func(flagPath string) (string, error) {
 		p := flagPath
 		if p == "" {
@@ -123,7 +125,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if err != nil {
 			return "", err
 		}
-		if filepath.Base(p) == ".igi" {
+		if filepath.Base(p) == ".igotit" {
 			p = filepath.Dir(p)
 		}
 		return p, nil
@@ -133,7 +135,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		localPath := pathOverride
-		fs.StringVar(&localPath, "path", localPath, "project root or .igi directory")
+		fs.StringVar(&localPath, "path", localPath, "project root or .igotit directory")
 		fs.Usage = func() {
 			fmt.Fprintf(out, "Usage: %s\n\nFlags:\n%s", usage, fs.FlagUsages())
 		}
@@ -151,7 +153,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 
 	switch command {
 	case "init":
-		fs, lp := newFlags("init", "igi init [--quiet]")
+		fs, lp := newFlags("init", "igotit init [--quiet]")
 		var quiet bool
 		fs.BoolVarP(&quiet, "quiet", "q", false, "skip interactive agent setup")
 		if helped, err := parse(fs, cmdArgs); helped {
@@ -173,14 +175,14 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if err := initialize(base); err != nil {
 			return runtimeError(err)
 		}
-		fmt.Fprintln(out, "Initialized .igi/")
+		fmt.Fprintln(out, "Initialized .igotit/")
 		return 0
 
 	case "create":
 		return runCreate(cwd, cmdArgs, pathOverride, resolveBase, out, stderr)
 
 	case "set":
-		fs, lp := newFlags("set", "igi set <ID-OR-PATH> <PROPERTY> <VALUE> [--json]")
+		fs, lp := newFlags("set", "igotit set <ID-OR-PATH> <PROPERTY> <VALUE> [--json]")
 		var asJSON bool
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
 		if helped, err := parse(fs, cmdArgs); helped {
@@ -189,12 +191,12 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 			return inputError(err)
 		}
 		if fs.NArg() != 3 {
-			return inputError(fmt.Errorf("usage: igi set <ID-OR-PATH> <PROPERTY> <VALUE>"))
+			return inputError(fmt.Errorf("usage: igotit set <ID-OR-PATH> <PROPERTY> <VALUE>"))
 		}
 		return runSet(resolveBase, *lp, fs.Arg(0), fs.Arg(1), fs.Arg(2), asJSON, out, runtimeError, inputError)
 
 	case "tag":
-		fs, lp := newFlags("tag", "igi tag [--json] <ID-OR-PATH> <+TAG|-TAG>...")
+		fs, lp := newFlags("tag", "igotit tag [--json] <ID-OR-PATH> <+TAG|-TAG>...")
 		fs.SetInterspersed(false)
 		var asJSON bool
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
@@ -204,12 +206,12 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 			return inputError(err)
 		}
 		if fs.NArg() < 2 {
-			return inputError(fmt.Errorf("usage: igi tag <ID-OR-PATH> <+TAG|-TAG>..."))
+			return inputError(fmt.Errorf("usage: igotit tag <ID-OR-PATH> <+TAG|-TAG>..."))
 		}
 		return runTag(resolveBase, *lp, fs.Arg(0), fs.Args()[1:], asJSON, out, runtimeError, inputError)
 
 	case "relate", "unrelate":
-		usage := fmt.Sprintf("igi %s <SRC> <DST>... [--rel REL] [--json]", command)
+		usage := fmt.Sprintf("igotit %s <SRC> <DST>... [--rel REL] [--json]", command)
 		fs, lp := newFlags(command, usage)
 		var rel string
 		var asJSON bool
@@ -226,7 +228,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		return runRelate(resolveBase, *lp, command == "unrelate", fs.Arg(0), fs.Args()[1:], rel, asJSON, out, runtimeError, inputError)
 
 	case "replace":
-		fs, lp := newFlags("replace", "igi replace <OLD> <NEW> --reason <TEXT> [--title TEXT] [--body TEXT] [--pin] [--json]")
+		fs, lp := newFlags("replace", "igotit replace <OLD> <NEW> --reason <TEXT> [--title TEXT] [--body TEXT] [--pin] [--json]")
 		var reason, title, body string
 		var pin, asJSON bool
 		fs.StringVar(&reason, "reason", "", "single-line reason for replacing the decision")
@@ -240,12 +242,12 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 			return inputError(err)
 		}
 		if fs.NArg() != 2 {
-			return inputError(fmt.Errorf("usage: igi replace <OLD> <NEW> --reason <TEXT>"))
+			return inputError(fmt.Errorf("usage: igotit replace <OLD> <NEW> --reason <TEXT>"))
 		}
 		return runReplace(resolveBase, *lp, fs.Arg(0), fs.Arg(1), reason, title, body, pin, fs.Changed("pin"), asJSON, out, runtimeError, inputError)
 
 	case "attempt":
-		fs, lp := newFlags("attempt", "igi attempt <TASK> --tried <TEXT> --outcome <TEXT> [--file PATH] [--json]")
+		fs, lp := newFlags("attempt", "igotit attempt <TASK> --tried <TEXT> --outcome <TEXT> [--file PATH] [--json]")
 		var tried, outcome, file string
 		var asJSON bool
 		fs.StringVar(&tried, "tried", "", "approach that was tried")
@@ -258,12 +260,12 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 			return inputError(err)
 		}
 		if fs.NArg() != 1 {
-			return inputError(fmt.Errorf("usage: igi attempt <TASK> --tried <TEXT> --outcome <TEXT> [--file PATH]"))
+			return inputError(fmt.Errorf("usage: igotit attempt <TASK> --tried <TEXT> --outcome <TEXT> [--file PATH]"))
 		}
 		return runAttempt(resolveBase, *lp, fs.Arg(0), tried, outcome, file, asJSON, out, runtimeError, inputError)
 
 	case "verify", "archive", "delete":
-		usage := fmt.Sprintf("igi %s <ID-OR-PATH>... [--json]", command)
+		usage := fmt.Sprintf("igotit %s <ID-OR-PATH>... [--json]", command)
 		fs, lp := newFlags(command, usage)
 		var asJSON bool
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
@@ -278,7 +280,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		return runBulkOp(resolveBase, *lp, command, fs.Args(), asJSON, out, runtimeError, inputError)
 
 	case "batch":
-		fs, lp := newFlags("batch", "igi batch [--file PATH] [--dry-run] [--json]")
+		fs, lp := newFlags("batch", "igotit batch [--file PATH] [--dry-run] [--json]")
 		var file string
 		var dryRun, asJSON bool
 		fs.StringVar(&file, "file", "", "NDJSON file (defaults to stdin)")
@@ -325,7 +327,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		return executeBatch(s, b, dryRun, asJSON, out, runtimeError, inputError)
 
 	case "brief":
-		fs, lp := newFlags("brief", "igi brief [--budget 1000] [--json]")
+		fs, lp := newFlags("brief", "igotit brief [--budget 1000] [--json]")
 		var budget int
 		var asJSON bool
 		fs.IntVar(&budget, "budget", 1000, "maximum output tokens")
@@ -346,7 +348,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		})
 
 	case "context":
-		fs, lp := newFlags("context", "igi context <ID-OR-PATH> [--depth 2] [--budget 1500] [--json]")
+		fs, lp := newFlags("context", "igotit context <ID-OR-PATH> [--depth 2] [--budget 1500] [--json]")
 		var depth, budget int
 		var asJSON bool
 		fs.IntVar(&depth, "depth", 2, "neighbor hops")
@@ -358,7 +360,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 			return inputError(err)
 		}
 		if fs.NArg() != 1 {
-			return inputError(fmt.Errorf("usage: igi context <ID-OR-PATH> [--depth 2] [--budget 1500] [--json]"))
+			return inputError(fmt.Errorf("usage: igotit context <ID-OR-PATH> [--depth 2] [--budget 1500] [--json]"))
 		}
 		if err := validBudget(budget, depth); err != nil {
 			return inputError(err)
@@ -372,7 +374,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		})
 
 	case "show":
-		fs, lp := newFlags("show", "igi show <ID-OR-PATH>... [--budget 1500] [--json]")
+		fs, lp := newFlags("show", "igotit show <ID-OR-PATH>... [--budget 1500] [--json]")
 		var budget int
 		var asJSON bool
 		fs.IntVar(&budget, "budget", 1500, "maximum output tokens")
@@ -383,7 +385,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 			return inputError(err)
 		}
 		if fs.NArg() == 0 {
-			return inputError(fmt.Errorf("usage: igi show <ID-OR-PATH>... [--budget 1500] [--json]"))
+			return inputError(fmt.Errorf("usage: igotit show <ID-OR-PATH>... [--budget 1500] [--json]"))
 		}
 		if err := validBudget(budget, 0); err != nil {
 			return inputError(err)
@@ -431,7 +433,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		return 0
 
 	case "get":
-		fs, lp := newFlags("get", "igi get <KIND> [--status STATUS] [--tag TAG] [--ready] [--all] [--budget 800] [--json]")
+		fs, lp := newFlags("get", "igotit get <KIND> [--status STATUS] [--tag TAG] [--ready] [--all] [--budget 800] [--json]")
 		var status, tag string
 		var ready, includeAll, asJSON bool
 		var budget int
@@ -447,7 +449,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 			return inputError(err)
 		}
 		if fs.NArg() != 1 {
-			return inputError(fmt.Errorf("usage: igi get <files|contracts|knowledge|decisions|tasks|all> [flags]"))
+			return inputError(fmt.Errorf("usage: igotit get <files|contracts|knowledge|decisions|tasks|all> [flags]"))
 		}
 		if err := validBudget(budget, 0); err != nil {
 			return inputError(err)
@@ -464,7 +466,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		})
 
 	case "search":
-		fs, lp := newFlags("search", "igi search <QUERY> [--kind KIND] [--tag TAG] [--status STATUS] [--all] [--budget 800] [--json]")
+		fs, lp := newFlags("search", "igotit search <QUERY> [--kind KIND] [--tag TAG] [--status STATUS] [--all] [--budget 800] [--json]")
 		var kind, tag, status string
 		var includeAll, asJSON bool
 		var budget int
@@ -480,7 +482,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 			return inputError(err)
 		}
 		if fs.NArg() != 1 {
-			return inputError(fmt.Errorf("usage: igi search <QUERY> [flags]"))
+			return inputError(fmt.Errorf("usage: igotit search <QUERY> [flags]"))
 		}
 		if err := validBudget(budget, 0); err != nil {
 			return inputError(err)
@@ -501,7 +503,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		})
 
 	case "status":
-		fs, lp := newFlags("status", "igi status [--json]")
+		fs, lp := newFlags("status", "igotit status [--json]")
 		var asJSON bool
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
 		if helped, err := parse(fs, cmdArgs); helped {
@@ -517,7 +519,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		})
 
 	case "check":
-		fs, lp := newFlags("check", "igi check [--git] [--warn] [--json]")
+		fs, lp := newFlags("check", "igotit check [--git] [--warn] [--json]")
 		var withGit, warn, asJSON bool
 		fs.BoolVar(&withGit, "git", false, "audit unmapped git changes")
 		fs.BoolVar(&warn, "warn", false, "exit zero even if issues are found")
@@ -563,7 +565,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		return 0
 
 	default:
-		return inputError(fmt.Errorf("unknown command %q; run igi --help", command))
+		return inputError(fmt.Errorf("unknown command %q; run igotit --help", command))
 	}
 }
 
@@ -698,10 +700,10 @@ func splitCSV(list []string) []string {
 }
 
 func runCreate(cwd string, args []string, pathOverride string, resolveBase func(string) (string, error), out, stderr io.Writer) int {
-	runtimeError := func(err error) int { fmt.Fprintf(stderr, "igi: %v\n", err); return 1 }
-	inputError := func(err error) int { fmt.Fprintf(stderr, "igi: %v\n", err); return 2 }
+	runtimeError := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 1 }
+	inputError := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 2 }
 
-	const createHelp = `Usage: igi create <kind> [arguments] [flags]
+	const createHelp = `Usage: igotit create <kind> [arguments] [flags]
 
 Kinds:
   file <PATH> <TITLE>         track a file or directory
@@ -710,7 +712,7 @@ Kinds:
   decision <TITLE>            create a decision node
   task <TITLE>                create a task node
 
-Use "igi create <kind> --help" for kind-specific flags.
+Use "igotit create <kind> --help" for kind-specific flags.
 `
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprint(out, createHelp)
@@ -728,7 +730,7 @@ Use "igi create <kind> --help" for kind-specific flags.
 	var pin, asJSON bool
 	var tags, aliases, exports, relates []string
 
-	fs.StringVar(&localPath, "path", localPath, "project root or .igi directory")
+	fs.StringVar(&localPath, "path", localPath, "project root or .igotit directory")
 	fs.StringVar(&body, "body", "", "detailed description")
 	fs.StringSliceVar(&tags, "tag", nil, "tag(s) to attach (repeatable or comma-separated)")
 	fs.StringSliceVar(&relates, "relate", nil, "node ID(s) or path(s) to link immediately")
@@ -757,11 +759,11 @@ Use "igi create <kind> --help" for kind-specific flags.
 		fs.StringVar(&lines, "lines", "", "line range anchor")
 	}
 
-	usage := fmt.Sprintf("igi create %s <TITLE> [flags]", kind)
+	usage := fmt.Sprintf("igotit create %s <TITLE> [flags]", kind)
 	if kind == "file" {
-		usage = "igi create file <PATH> <TITLE> [flags]"
+		usage = "igotit create file <PATH> <TITLE> [flags]"
 	} else if kind == "contract" {
-		usage = "igi create contract <KIND:NAME> <TITLE> [flags]"
+		usage = "igotit create contract <KIND:NAME> <TITLE> [flags]"
 	}
 	fs.Usage = func() {
 		fmt.Fprintf(out, "Usage: %s\n\nFlags:\n%s", usage, fs.FlagUsages())
@@ -1266,22 +1268,22 @@ func validateInitDir(cwd string) error {
 		root = resolved
 	}
 	if filepath.Dir(root) == root {
-		return fmt.Errorf("refusing to initialize .igi in filesystem root %s", root)
+		return fmt.Errorf("refusing to initialize .igotit in filesystem root %s", root)
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		if resolvedHome, err := filepath.EvalSymlinks(home); err == nil {
 			home = resolvedHome
 		}
 		if samePath(root, home) {
-			return fmt.Errorf("refusing to initialize .igi in home directory %s", root)
+			return fmt.Errorf("refusing to initialize .igotit in home directory %s", root)
 		}
 	}
-	if info, err := os.Stat(filepath.Join(root, ".igi")); err == nil && info.IsDir() {
+	if info, err := os.Stat(filepath.Join(root, ".igotit")); err == nil && info.IsDir() {
 		return nil
 	}
 	for parent := filepath.Dir(root); ; parent = filepath.Dir(parent) {
-		if info, err := os.Stat(filepath.Join(parent, ".igi")); err == nil && info.IsDir() {
-			return fmt.Errorf("ancestor directory already has .igi: %s", parent)
+		if info, err := os.Stat(filepath.Join(parent, ".igotit")); err == nil && info.IsDir() {
+			return fmt.Errorf("ancestor directory already has .igotit: %s", parent)
 		}
 		next := filepath.Dir(parent)
 		if next == parent {
@@ -1296,7 +1298,7 @@ func initialize(cwd string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(root, ".igi"), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, ".igotit"), 0755); err != nil {
 		return err
 	}
 	s, err := openStoreMode(root, true, true)
@@ -1304,8 +1306,8 @@ func initialize(cwd string) error {
 		return err
 	}
 	defer s.Close()
-	ignore := []byte("cache.db\ncache.db-wal\ncache.db-shm\n.lock\n.igi-tmp-*\n")
-	if err := atomicWrite(filepath.Join(root, ".igi", ".gitignore"), ignore, 0644); err != nil {
+	ignore := []byte("cache.db\ncache.db-wal\ncache.db-shm\n.lock\n.igotit-tmp-*\n")
+	if err := atomicWrite(filepath.Join(root, ".igotit", ".gitignore"), ignore, 0644); err != nil {
 		return err
 	}
 	return s.ensureCache()

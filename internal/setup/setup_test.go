@@ -77,9 +77,9 @@ func TestRemoveLegacyBlockAndDedicatedCursorRule(t *testing.T) {
 	_ = os.MkdirAll(home, 0755)
 	_ = os.MkdirAll(project, 0755)
 
-	// Legacy <!-- igi:start --> block is still cleanly stripped.
+	// Legacy <!-- igotit:start --> block is still cleanly stripped.
 	agentsMD := filepath.Join(project, "AGENTS.md")
-	put(t, agentsMD, "Keep me\n\n<!-- igi:start -->\nold block\n<!-- igi:end -->\n")
+	put(t, agentsMD, "Keep me\n\n<!-- igotit:start -->\nold block\n<!-- igotit:end -->\n")
 	var out, stderr bytes.Buffer
 	if code := runAgentCmd(project, home, false, []string{"--agents", "codex"}, &out, &stderr); code != 0 {
 		t.Fatalf("remove legacy failed (%d): %s", code, stderr.String())
@@ -149,11 +149,11 @@ func TestRunInitInteractiveOnboarding(t *testing.T) {
 
 func TestHelpAndSymlinkRejection(t *testing.T) {
 	var out, stderr bytes.Buffer
-	if code := RunAddAgents(t.TempDir(), []string{"--help"}, &out, &stderr); code != 0 || !strings.Contains(out.String(), "igi add-agents") {
+	if code := RunAddAgents(t.TempDir(), []string{"--help"}, &out, &stderr); code != 0 || !strings.Contains(out.String(), "igotit add-agents") {
 		t.Fatalf("add-agents --help: %d %s", code, out.String())
 	}
 	out.Reset()
-	if code := RunRemoveAgents(t.TempDir(), []string{"-h"}, &out, &stderr); code != 0 || !strings.Contains(out.String(), "igi remove-agents") {
+	if code := RunRemoveAgents(t.TempDir(), []string{"-h"}, &out, &stderr); code != 0 || !strings.Contains(out.String(), "igotit remove-agents") {
 		t.Fatalf("remove-agents -h: %d %s", code, out.String())
 	}
 	dir := t.TempDir()

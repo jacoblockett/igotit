@@ -23,7 +23,7 @@ func TestReleaseTagValidation(t *testing.T) {
 }
 
 func TestReleaseArchives(t *testing.T) {
-	files := map[string][]byte{"igi": []byte("binary"), "install.sh": []byte("script"), "skills/igotit/SKILL.md": []byte("skill")}
+	files := map[string][]byte{"igotit": []byte("binary"), "install.sh": []byte("script"), "skills/igotit/SKILL.md": []byte("skill")}
 	for _, format := range []string{"zip", "tar"} {
 		t.Run(format, func(t *testing.T) {
 			seen := map[string]bool{}

@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"igotit/internal/igi"
+	"igotit/internal/igotit"
 	"igotit/internal/setup"
 	"os"
 )
@@ -10,7 +10,7 @@ import (
 func main() {
 	cwd, err := os.Getwd()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "igi: %v\n", err)
+		fmt.Fprintf(os.Stderr, "igotit: %v\n", err)
 		os.Exit(1)
 	}
 	args := os.Args[1:]
@@ -29,7 +29,7 @@ func main() {
 			}
 		}
 	}
-	code := igi.Run(cwd, args, os.Stdin, os.Stdout, os.Stderr)
+	code := igotit.Run(cwd, args, os.Stdin, os.Stdout, os.Stderr)
 	if code != 0 {
 		os.Exit(code)
 	}

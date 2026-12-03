@@ -1,5 +1,5 @@
 // Package setup owns agent skill placement and optional AGENTS.md block
-// injection/removal. The graph engine (internal/igi) never imports this package.
+// injection/removal. The graph engine (internal/igotit) never imports this package.
 package setup
 
 import (
@@ -22,10 +22,8 @@ import (
 )
 
 const (
-	start       = "<!-- igotit:start -->"
-	end         = "<!-- igotit:end -->"
-	legacyStart = "<!-- igi:start -->"
-	legacyEnd   = "<!-- igi:end -->"
+	start = "<!-- igotit:start -->"
+	end   = "<!-- igotit:end -->"
 )
 
 var Agents = []string{"codex", "claude-code", "cursor", "opencode", "gemini-cli", "antigravity"}
@@ -91,7 +89,7 @@ func (c Config) SkillDir(agent, scope string) string {
 	return filepath.Join(base, "skills", "igotit")
 }
 
-// EmbeddedSkillFiles loads the canonical skills/igotit/ files compiled into igi.
+// EmbeddedSkillFiles loads the canonical skills/igotit/ files compiled into igotit.
 func EmbeddedSkillFiles() (map[string][]byte, error) {
 	files := map[string][]byte{}
 	err := fs.WalkDir(skills.FS, "igotit", func(p string, d fs.DirEntry, err error) error {
@@ -328,17 +326,14 @@ func (c Config) instructionTarget(agent, scope string, fileExists func(string) b
 
 func blockRange(b []byte) (int, int, error) {
 	s := string(b)
-	for _, pair := range [][2]string{{start, end}, {legacyStart, legacyEnd}} {
-		a, z := strings.Index(s, pair[0]), strings.Index(s, pair[1])
-		if a < 0 && z < 0 {
-			continue
-		}
-		if a < 0 || z < a || strings.Count(s, pair[0]) != 1 || strings.Count(s, pair[1]) != 1 {
-			return 0, 0, fmt.Errorf("malformed or duplicate igotit instruction markers")
-		}
-		return a, z + len(pair[1]), nil
+	a, z := strings.Index(s, start), strings.Index(s, end)
+	if a < 0 && z < 0 {
+		return -1, -1, nil
 	}
-	return -1, -1, nil
+	if a < 0 || z < a || strings.Count(s, start) != 1 || strings.Count(s, end) != 1 {
+		return 0, 0, fmt.Errorf("malformed or duplicate igotit instruction markers")
+	}
+	return a, z + len(end), nil
 }
 
 func injectBlock(before []byte, prefix, body string) ([]byte, error) {
@@ -563,25 +558,25 @@ func validProject(c Config) error {
 	return nil
 }
 
-// RunAddAgents implements `igi add-agents`.
+// RunAddAgents implements `igotit add-agents`.
 func RunAddAgents(cwd string, args []string, out, stderr io.Writer) int {
 	return runAgentCmd(cwd, "", true, args, out, stderr)
 }
 
-// RunRemoveAgents implements `igi remove-agents`.
+// RunRemoveAgents implements `igotit remove-agents`.
 func RunRemoveAgents(cwd string, args []string, out, stderr io.Writer) int {
 	return runAgentCmd(cwd, "", false, args, out, stderr)
 }
 
 func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Writer) int {
-	fail := func(err error) int { fmt.Fprintf(stderr, "igi: %v\n", err); return 1 }
-	inputFail := func(err error) int { fmt.Fprintf(stderr, "igi: %v\n", err); return 2 }
+	fail := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 1 }
+	inputFail := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 2 }
 
 	name := "add-agents"
-	usage := "igi add-agents [--agents LIST] [--scope project|user] [--skill]"
+	usage := "igotit add-agents [--agents LIST] [--scope project|user] [--skill]"
 	if !add {
 		name = "remove-agents"
-		usage = "igi remove-agents [--agents LIST] [--scope project|user]"
+		usage = "igotit remove-agents [--agents LIST] [--scope project|user]"
 	}
 	fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -616,7 +611,7 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 			pathOverride = filepath.Join(cwd, pathOverride)
 		}
 		project = pathOverride
-		if filepath.Base(project) == ".igi" {
+		if filepath.Base(project) == ".igotit" {
 			project = filepath.Dir(project)
 		}
 	}
@@ -650,13 +645,13 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 	return 0
 }
 
-// RunInit runs interactive project onboarding after `igi init` creates `.igi/`.
+// RunInit runs interactive project onboarding after `igotit init` creates `.igotit/`.
 func RunInit(project string, in io.Reader, out, stderr io.Writer) int {
 	return RunInitWithHome("", project, in, out, stderr)
 }
 
 func RunInitWithHome(home, project string, in io.Reader, out, stderr io.Writer) int {
-	fail := func(err error) int { fmt.Fprintf(stderr, "igi: %v\n", err); return 1 }
+	fail := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 1 }
 	c, err := Defaults(home, project)
 	if err != nil {
 		return fail(err)
@@ -694,7 +689,7 @@ func RunInitWithHome(home, project string, in io.Reader, out, stderr io.Writer) 
 
 	skillScope := ""
 	if HasUserSkill(c, selected) {
-		ans, err := ask("Install igotit skill locally in this project? (optional — already installed at user level) y/N", "n")
+		ans, err := ask("Install igotit skill locally in this project? (optional â€” already installed at user level) y/N", "n")
 		if err != nil {
 			return fail(err)
 		}
