@@ -3,7 +3,7 @@
 A local file, contract, knowledge, decision, and task graph for coding agents
 and humans. One Go binary, one tracked ledger, no service or runtime AI.
 
-Proprietary. Copyright © 2026 Jacob Lockett. All Rights Reserved. See [LICENSE](LICENSE).
+MIT licensed. Copyright © 2026 Jacob Lockett. See [LICENSE](LICENSE).
 
 ## Build and verify
 

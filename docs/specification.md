@@ -2,7 +2,7 @@
 
 > **Builder:** OpenAI Codex (Goal Mode)
 > **Consumers:** Harness-agnostic (any AI coding agent or human via CLI)
-> **License:** Proprietary / All Rights Reserved (`UNLICENSED`). Do not add open-source license headers or templates.
+> **License:** MIT. Corrected by the project owner; the original proprietary / `UNLICENSED` requirement was included by mistake.
 
 ---
 
