@@ -279,6 +279,9 @@ func decodeLedger(b []byte) (*Graph, error) {
 		switch r.Type {
 		case "node":
 			if r.Node != nil && r.Edge == nil && r.Attempt == nil && r.ID == r.Node.ID {
+				if r.Node.Meta == nil {
+					r.Node.Meta = map[string]any{}
+				}
 				if err := validateNode(r.Node); err != nil {
 					return nil, fmt.Errorf("ledger line %d: %w", line+1, err)
 				}

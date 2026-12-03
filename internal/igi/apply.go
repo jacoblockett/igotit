@@ -37,6 +37,7 @@ type batchError struct {
 }
 
 func (e *batchError) Error() string { return fmt.Sprintf("line %d: %v", e.Line, e.Err) }
+func (e *batchError) Unwrap() error { return e.Err }
 
 var operationFields = map[string]string{
 	"upsert":    "op id title body status priority pinned meta tags",

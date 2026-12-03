@@ -508,9 +508,14 @@ func (s *Store) check(withGit bool) ([]Item, error) {
 		add("", "[CYCLE] "+strings.Join(cycle, " <-> "))
 	}
 	if withGit {
-		cmd := exec.Command("git", "-C", s.Root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+		cmd := exec.Command("git", "-C", s.Root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".")
 		b, err := cmd.Output()
 		if err == nil {
+			prefixBytes, prefixErr := exec.Command("git", "-C", s.Root, "rev-parse", "--show-prefix").Output()
+			if prefixErr != nil {
+				return nil, fmt.Errorf("resolve git project prefix: %w", prefixErr)
+			}
+			prefix := strings.TrimSuffix(strings.TrimSuffix(string(prefixBytes), "\n"), "\r")
 			entries := strings.Split(string(b), "\x00")
 			paths := map[string]bool{}
 			for i := 0; i < len(entries); i++ {
@@ -531,6 +536,10 @@ func (s *Store) check(withGit bool) ([]Item, error) {
 			}
 			sort.Strings(ordered)
 			for _, p := range ordered {
+				if !strings.HasPrefix(p, prefix) {
+					continue
+				}
+				p = strings.TrimPrefix(p, prefix)
 				if strings.HasPrefix(p, ".igi/") {
 					continue
 				}
