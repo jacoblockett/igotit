@@ -49,8 +49,9 @@ or managed block was edited; reconcile that change before replacing/removing it.
 | Antigravity | `~/.gemini/config/skills/igotit` | `.agents/skills/igotit` |
 
 The same canonical `skills/igotit/` package is used for each target. The installer
-honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, and `XDG_CONFIG_HOME`. Custom settings that
-disable an agent's instruction system still need to be addressed in that agent.
+honors `CODEX_HOME` (for Codex instructions), `CLAUDE_CONFIG_DIR`, and
+`XDG_CONFIG_HOME`. Custom settings that disable an agent's instruction system
+still need to be addressed in that agent.
 
 Windows engine: `%LOCALAPPDATA%\Programs\igi\bin\igi.exe`.
 Windows receipt: `%LOCALAPPDATA%\igi\install.json`.

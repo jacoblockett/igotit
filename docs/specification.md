@@ -54,25 +54,26 @@ All paths normalize to POSIX forward slashes relative to repo root (`apps\api\ma
 
 | Prefix | Kind | Valid Statuses | Required Fields | Optional `meta` Keys |
 | :--- | :--- | :--- | :--- | :--- |
-| `k:<slug>` | `knowledge` | `active`, `archived` | `id`, `title` | `is`, `not`, `aliases` (`[]string`), `code_hash` |
-| `d:<slug>` | `decision` | `active`, `superseded`, `archived` | `id`, `title` | `reason` (required on `supersede`) |
-| `t:<id>` | `task` | `open`, `in_progress`, `blocked`, `done`, `wontfix` | `id`, `title` | `priority` (`0`..`3`, default `2`) |
-| `f:<path>` | `file` | `active`, `archived` | `id`, `title` (1-line role) | `is_dir` (`bool`), `exports` (`[]string`), `sha256`, `mtime_ns` |
-| `c:<kind>:<name>` | `contract` | `active`, `archived` | `id`, `title` | `contract_kind` (`route`, `table`, `env`, `event`, etc.) |
+| `k:<slug>` | `knowledge` | `active`, `archived` | `id`, `title` | `is`, `not`, `aliases` (`[]string`), `code_hash`, `code_hashes` (`map[string]string`), `lines` |
+| `d:<slug>` | `decision` | `active`, `superseded`, `archived` | `id`, `title` | `reason` (required on `supersede`), `lines` |
+| `t:<id>` | `task` | `open`, `in_progress`, `blocked`, `done`, `wontfix` | `id`, `title` | `priority` (`0`..`3`, default `2`), `lines` |
+| `f:<path>` | `file` | `active`, `archived` | `id`, `title` (1-line role) | `is_dir` (`bool`), `exports` (`[]string`), `sha256`, `mtime_ns`, `lines` |
+| `c:<kind>:<name>` | `contract` | `active`, `archived` | `id`, `title` | `contract_kind` (`route`, `table`, `env`, `event`, etc.), `lines` |
 
-- **Auto Task IDs:** Passing `"id": "t:auto"` in `upsert` generates a collision-free 6-char lowercase base36 ID (`t:k8m2p9`) safe across git branches.
+- **Auto Task IDs:** Passing `"id": "t:auto"` in `upsert` generates a collision-free 6-char lowercase base36 ID (`t:k8m2p9`) safe across git branches. Passing `"id": "t:auto:<ref>"` also binds that reference for subsequent operations in the same `igi apply` batch.
 - **No Knowledge Subtypes:** A `k:` node with `is`/`not` renders as a `[CLARIFY]` block; a `k:` node with a `warns` edge renders as a warning/pitfall.
 
 ### 4.2 Unified Edge Contract
 
 | `rel` | Typical `src -> dst` | Inherits Down Dir Prefix? | Behavior |
 | :--- | :--- | :--- | :--- |
-| `governs` | `d:` / `k:` → `f:` / `c:` | **Yes** | Surfaces in `ctx` for target and all descendant files. |
-| `warns` | `k:` → `f:` / `c:` | **Yes** | Surfaces as warning in `ctx`; flags `[PRIOR_CODE]` if `k.meta.code_hash != disk_sha256`. |
+| `governs` | `d:` / `k:` → `f:` / `c:` / `t:` | **Yes** | Surfaces in `ctx` for target and all descendant files. |
+| `warns` | `k:` → `f:` / `c:` | **Yes** | Surfaces as warning in `ctx`; flags `[PRIOR_CODE]` if per-file `code_hashes[dst]` (or `code_hash`) != `disk_sha256`. |
 | `supersedes` | `d:new` → `d:old` | No | Marks `d:old` `superseded`; appends 1-line tombstone under `d:new`. |
 | `blocks` | `t:blocker` → `t:blocked` | No | Excludes `t:blocked` from `ready` tasks until `t:blocker` is `done`/`wontfix`. |
-| `touches` | `t:` → `f:` / `c:` | No | Surfaces active tasks in `ctx <file/contract>`. |
-| `calls`, `handles`, `reads`, `writes`, `uses`, `relates` | `f:` / `c:` → `f:` / `c:` | No | Traversed in `ctx` up to `--depth`. |
+| `touches` | `t:` → `f:` / `c:` | No | Surfaces active tasks in `ctx <file/contract>` and touched files in `ctx <task>`. |
+| `relates` | any → any (distinct) | No | Cross-links any two nodes; traversed in `ctx` up to `--depth` with `via:` labels. |
+| `calls`, `handles`, `reads`, `writes`, `uses` | `f:` / `c:` → `f:` / `c:` | No | Traversed in `ctx` up to `--depth` with `via:` labels. |
 
 - **Directory-Prefix Boundary Rule:** `f:apps/web/` matches `f:apps/web/a.ts` and `f:apps/web/sub/b.ts`, and MUST NOT match `f:apps/webhook/a.ts`.
 
@@ -149,13 +150,14 @@ All read commands default to terse plain text and support `--json`. Token estima
 
 | Command | Flags | Contract |
 | :--- | :--- | :--- |
-| `igi init` | None | Creates project memory only: `.igi/ledger.jsonl`, `.igi/.gitignore`, and `.igi/cache.db`. Skill installation and instruction add/remove belong to the separate installer. |
-| `igi brief` | `--budget 1000`, `--json` | **Session Boot.** Strict priority eviction order: (1) Pinned `active` nodes (never evicted unless single item exceeds budget), (2) `in_progress` tasks + their `RULED OUT` attempts, (3) `ready` tasks (`open` with zero unfinished `blocks` edges) sorted by `(priority ASC, id ASC)`, (4) `[STALE]` / `[MISSING]` file alerts. Active `d:` nodes with `supersedes` edges render a 1-line tombstone underneath. |
-| `igi ctx <target>` | `--depth 2`, `--budget 1500`, `--json` | **Pre-Edit Context.** Accepts node ID or raw relative path (auto-normalized to `f:<path>`). Strict priority order: (1) Clarifications (`k:` with `is`/`not` governing target or ancestor dirs), (2) Warnings (`warns` edges + `[PRIOR_CODE]` badge if target hash drifted), (3) Governing active `d:` nodes + tombstones, (4) Active `t:` nodes touching target (or `RULED OUT` attempts if target is a `t:`), (5) Target summary + 1..N hop neighbors with live `[STALE]`/`[MISSING]` badges. |
-| `igi find <query>` | `--kind`, `--tag`, `--budget 800`, `--json` | Sanitized FTS5 + tag search. Returns compact `ID [status]: title` lines only. Matches `aliases` and `not` text on `k:` nodes. |
-| `igi show <id...>` | `--budget 1500`, `--json` | Returns full bodies, `meta`, tags, edges, and `attempts` for one or more node IDs. |
-| `igi apply` | `--file <path>`, `--dry-run`, `--json` | **Single Canonical Write Path.** Reads NDJSON operations from stdin (or `--file`). Validates **all** lines in memory before mutating anything; on any error, prints `line <N>: <reason>` to stderr and exits `2`. On success, applies atomically to `ledger.jsonl` and `cache.db`, auto-stamping `sha256`/`mtime_ns` for existing `f:` files and `code_hash` for `attempt`/`warns`. |
-| `igi check` | `--git`, `--warn`, `--json` | **Unified Integrity & Drift Audit.** Checks: (1) tracked `f:` nodes on disk (`[STALE]` / `[MISSING]`), (2) `warns` / `attempt` `[PRIOR_CODE]` drift, (3) orphaned edges referencing nonexistent nodes, (4) circular `blocks` dependencies. With `--git`, also runs best-effort `git status --porcelain` (gracefully skipped if not a git repo) to list unmapped modified files. Exits `3` if any issue found (`0` if `--warn`). |
+| `igi init` | None | Creates project memory only: `.igi/ledger.jsonl`, `.igi/.gitignore`, and `.igi/cache.db`. Refuses filesystem roots, `$HOME`, and nested `.igi/` inside an ancestor store (idempotent on an existing root). |
+| `igi brief` | `--budget 1000`, `--json` | **Session Boot.** Strict priority eviction order: (1) Pinned `active` nodes (never evicted unless single item exceeds budget), (2) `in_progress` tasks + their `RULED OUT` attempts, (3) `ready` tasks (`open` with zero unfinished `blocks` edges) sorted by `(priority ASC, id ASC)`, (4) explicitly `blocked` tasks, (5) unpinned reversals, (6) `[STALE]` / `[MISSING]` file alerts. |
+| `igi ctx <target>` | `--depth 2`, `--budget 1500`, `--json` | **Pre-Edit Context.** Accepts any node ID or raw relative path (auto-normalized to `f:<path>`). Strict priority order: (1) Clarifications (`k:` with `is`/`not` governing target or ancestor dirs), (2) Warnings (`warns` edges + `[PRIOR_CODE]` badge if target hash drifted), (3) Governing active `d:` nodes + tombstones, (4) Active `t:` nodes touching target (or `RULED OUT` attempts if target is a `t:`), (5) Target summary (with `exports`, `lines`, `tags`) + live 1..N hop neighbors with `via:` edge labels and `[STALE]`/`[MISSING]` badges. |
+| `igi find [query]` | `--kind`, `--tag`, `--status`, `--active`, `--budget 800`, `--json` | Sanitized FTS5 (BM25-ranked, indexing `node_id`, `title`, `body`, `tags`, `exports`, `aliases`, `is`, `not`, `reason`, and task `attempts`) + filter search. Query is optional when filtering; `--tag` supports comma-separated AND intersection. |
+| `igi show <id...>` | `--budget 1500`, `--json` | Returns full bodies, `meta`, tags, edges, and `attempts` for one or more node IDs or relative paths. |
+| `igi stats` | `--json` | Summarizes node counts by kind/status, ready tasks, stale/missing files, edge/attempt totals, and active tag counts. |
+| `igi apply` | `--file <path>`, `--dry-run`, `--json` | **Single Canonical Write Path.** Reads NDJSON operations from stdin (or `--file`). Validates **all** lines in memory before mutating anything; on any error, prints `line <N>: <reason>` to stderr and exits `2`. Supports `add_tags`/`remove_tags` and `t:auto:<ref>` batch references. |
+| `igi check` | `--git`, `--warn`, `--json` | **Unified Integrity & Drift Audit.** Checks: (1) tracked `f:` nodes on disk (`[STALE]` / `[MISSING]`), (2) active `warns` / live-task `attempt` `[PRIOR_CODE]` drift, (3) orphaned edges and orphaned attempts, (4) circular `blocks` dependencies. With `--git`, also runs best-effort `git status --porcelain` (ignoring deleted files and old rename paths) to list unmapped modified files. Exits `3` if any issue found (`0` if `--warn`). |
 
 ---
 
