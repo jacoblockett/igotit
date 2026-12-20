@@ -2,7 +2,7 @@
 set -eu
 
 REPO="${IGOTIT_REPO:-jacoblockett/igotit}"
-TAG="${IGOTIT_VERSION:-v1.0.0}"
+TAG="${IGOTIT_VERSION:-v2.0.0}"
 BIN_DIR="${HOME}/.local/bin"
 
 sha256_file() {

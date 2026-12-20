@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 $repo = if ($env:IGOTIT_REPO) { $env:IGOTIT_REPO } else { 'jacoblockett/igotit' }
-$tag = if ($env:IGOTIT_VERSION) { $env:IGOTIT_VERSION } else { 'v1.0.0' }
+$tag = if ($env:IGOTIT_VERSION) { $env:IGOTIT_VERSION } else { 'v2.0.0' }
 $localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData\Local' }
 $binDir = Join-Path $localAppData 'Programs\igotit\bin'
 
