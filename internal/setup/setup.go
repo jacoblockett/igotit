@@ -814,6 +814,41 @@ func SyncForMigrate(cwd, agentList string, userScope, dryRun bool, out, stderr i
 	return syncForMigrateInternal(cwd, "", agentList, userScope, dryRun, out, stderr)
 }
 
+var knownStandardBlockLines = map[string]bool{
+	"## igotit": true,
+	"`igotit` is this workspace's local knowledge, task, and environment graph. Use the `igotit` skill on every task, even when not explicitly asked.":                                                                               true,
+	"- `igotit brief`: Load current context and active tasks at session start.":                                                                                                                                                     true,
+	"- `igotit context <path-or-id>`: Inspect recorded context before changing a file, contract, or task.":                                                                                                                          true,
+	"- `igotit check --git`: Verify and reconcile changes before handoff.":                                                                                                                                                          true,
+	"Do not orient yourself with broad searches or full-file reads before checking `igotit`. Do not bypass it with ad-hoc markdown notes or manual edits to `.igotit/`. Do not hand off with unrecorded decisions or unreconciled changes.": true,
+}
+
+func customBlockLines(before []byte) []string {
+	a, z, err := blockRange(before)
+	if err != nil || a < 0 {
+		return nil
+	}
+	inner := string(before[a+len(start) : z-len(end)])
+	known := map[string]bool{}
+	for k := range knownStandardBlockLines {
+		known[k] = true
+	}
+	for _, line := range strings.Split(string(assets.InstructionsMD), "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			known[t] = true
+		}
+	}
+	var custom []string
+	for _, line := range strings.Split(inner, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" || known[t] {
+			continue
+		}
+		custom = append(custom, t)
+	}
+	return custom
+}
+
 func syncForMigrateInternal(cwd, home, agentList string, userScope, dryRun bool, out, stderr io.Writer) ([]string, int) {
 	fail := func(err error) ([]string, int) { fmt.Fprintf(stderr, "igotit: %v\n", err); return nil, 1 }
 	c, err := Defaults(home, cwd)
@@ -835,6 +870,20 @@ func syncForMigrateInternal(cwd, home, agentList string, userScope, dryRun bool,
 	writes, _, manuals, err := planInitFiles(c, agents, scope, false, false, false)
 	if err != nil {
 		return fail(err)
+	}
+	for _, w := range writes {
+		if before, readErr := os.ReadFile(w.path); readErr == nil {
+			if custom := customBlockLines(before); len(custom) > 0 {
+				verb := "were replaced"
+				if dryRun {
+					verb = "will be replaced"
+				}
+				fmt.Fprintf(out, "NOTE: custom lines inside the old igotit block in %s %s; move project rules outside %s ... %s:\n", w.path, verb, start, end)
+				for _, line := range custom {
+					fmt.Fprintf(out, "  - %s\n", line)
+				}
+			}
+		}
 	}
 	paths := make([]string, 0, len(writes))
 	for _, w := range writes {

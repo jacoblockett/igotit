@@ -280,12 +280,37 @@ func (g *Graph) ready(idx *graphIndex, n *Node) bool {
 	}
 	return true
 }
+func compactPinnedText(idx *graphIndex, n *Node) string {
+	s := summary(n)
+	if n.Kind == "knowledge" {
+		if metaString(n, "is") != "" || metaString(n, "not") != "" {
+			s = "[CLARIFY] " + s
+		}
+		if idx.warnsSrc[n.ID] || nodeWarn(n) {
+			s = "[WARNING] " + s
+		}
+	}
+	if nodeEnforce(n) == "block" {
+		s = "[ENFORCE:BLOCK] " + s
+	}
+	if scopes := nodeScopes(n); len(scopes) > 0 {
+		s += " [" + strings.Join(scopes, ", ") + "]"
+	}
+	return s + " (use igotit show " + n.ID + ")"
+}
+
 func (s *Store) brief() ([]Item, error) {
+	return s.briefForBudget(0)
+}
+
+func (s *Store) briefForBudget(budget int) ([]Item, error) {
 	g := s.Graph
 	idx := g.index()
 	nodes := g.sortedNodes()
 	items := []Item{}
 	seen := map[string]bool{}
+	pinnedNodes := []*Node{}
+	pinnedBytes := 0
 	for _, n := range nodes {
 		if n.Pinned && live(n) {
 			text := nodeText(idx, n)
@@ -297,7 +322,19 @@ func (s *Store) brief() ([]Item, error) {
 				text += a
 			}
 			items = append(items, Item{Category: "pinned", ID: n.ID, Text: text})
+			pinnedNodes = append(pinnedNodes, n)
+			pinnedBytes += len(text) + 1
 			seen[n.ID] = true
+		}
+	}
+	if budget > 0 {
+		limit := budget * 4
+		if pinnedBytes > limit*55/100 || pinnedBytes > limit {
+			for i, n := range pinnedNodes {
+				if strings.TrimSpace(n.Body) != "" {
+					items[i].Text = compactPinnedText(idx, n)
+				}
+			}
 		}
 	}
 	tasks := []*Node{}
@@ -755,7 +792,7 @@ func (s *Store) find(query, kind, tag, status string, activeOnly, strict bool) (
 	return items, nil
 }
 
-func (s *Store) listNodes(kind, tag, status string, readyOnly, includeAll bool) ([]Item, error) {
+func (s *Store) listNodes(kind, tag, status string, readyOnly, unscopedOnly, includeAll bool) ([]Item, error) {
 	g := s.Graph
 	idx := g.index()
 	var wantTags []string
@@ -763,6 +800,14 @@ func (s *Store) listNodes(kind, tag, status string, readyOnly, includeAll bool) 
 		for _, t := range strings.Split(tag, ",") {
 			if t = strings.TrimSpace(t); t != "" {
 				wantTags = append(wantTags, t)
+			}
+		}
+	}
+	hasFileEdge := map[string]bool{}
+	if unscopedOnly {
+		for _, e := range idx.edges {
+			if (e.Rel == "governs" || e.Rel == "warns" || e.Rel == "touches") && strings.HasPrefix(e.Dst, "f:") {
+				hasFileEdge[e.Src] = true
 			}
 		}
 	}
@@ -779,6 +824,9 @@ func (s *Store) listNodes(kind, tag, status string, readyOnly, includeAll bool) 
 			continue
 		}
 		if readyOnly && !g.ready(idx, n) {
+			continue
+		}
+		if unscopedOnly && (len(nodeScopes(n)) > 0 || hasFileEdge[n.ID]) {
 			continue
 		}
 		matchedTags := true

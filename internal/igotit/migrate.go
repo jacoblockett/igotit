@@ -31,6 +31,7 @@ type migrateReport struct {
 	FilesArchived   int      `json:"files_archived"`
 	FilesPruned     int      `json:"files_pruned"`
 	EdgesPruned     int      `json:"edges_pruned"`
+	UnscopedActive  int      `json:"unscoped_active"`
 	GitignoreSync   bool     `json:"gitignore_updated,omitempty"`
 	Nodes           int      `json:"nodes"`
 	Edges           int      `json:"edges"`
@@ -68,6 +69,9 @@ func (r *migrateReport) formatText() string {
 		fmt.Fprintf(&b, "  backup:          %s\n", r.Backup)
 	}
 	fmt.Fprintf(&b, "  totals:          %d nodes, %d edges, %d attempts\n", r.Nodes, r.Edges, r.Attempts)
+	if r.UnscopedActive > 0 {
+		fmt.Fprintf(&b, "  unscoped active: %d decisions/knowledge have no file scope (run igotit get decisions --unscoped or igotit get knowledge --unscoped to review)\n", r.UnscopedActive)
+	}
 	if len(r.CheckIssues) > 0 {
 		b.WriteString("  check issues:\n")
 		for _, issue := range r.CheckIssues {
@@ -282,6 +286,62 @@ func (s *Store) migrate(opts migrateOptions) (*migrateReport, error) {
 		}
 	}
 
+	// 2b. Lift f: <-> d:/k: relates edges onto the live decision or knowledge node.
+	for _, e := range cloned.sortedEdges() {
+		if e.Rel != "relates" {
+			continue
+		}
+		var target *Node
+		var fileID string
+		if strings.HasPrefix(e.Src, "f:") && (strings.HasPrefix(e.Dst, "d:") || strings.HasPrefix(e.Dst, "k:")) {
+			fileID, target = e.Src, cloned.Nodes[e.Dst]
+		} else if strings.HasPrefix(e.Dst, "f:") && (strings.HasPrefix(e.Src, "d:") || strings.HasPrefix(e.Src, "k:")) {
+			fileID, target = e.Dst, cloned.Nodes[e.Src]
+		}
+		if target == nil || !live(target) {
+			continue
+		}
+		fileNode := cloned.Nodes[fileID]
+		if fileNode == nil || fileNode.Status != "active" {
+			continue
+		}
+		added, err := addScopeToNode(target, fileID[2:])
+		if err != nil {
+			return nil, err
+		}
+		if added {
+			rep.ScopesLifted++
+			target.UpdatedAt = ts
+			changed = true
+		}
+	}
+
+	// 2c. Propagate contract scopes 1-hop to live governing/warning decisions and knowledge.
+	for _, e := range cloned.sortedEdges() {
+		if e.Rel != "governs" && e.Rel != "warns" {
+			continue
+		}
+		if !strings.HasPrefix(e.Dst, "c:") || (!strings.HasPrefix(e.Src, "d:") && !strings.HasPrefix(e.Src, "k:")) {
+			continue
+		}
+		src := cloned.Nodes[e.Src]
+		contract := cloned.Nodes[e.Dst]
+		if src == nil || contract == nil || !live(src) || !live(contract) {
+			continue
+		}
+		for _, sc := range nodeScopes(contract) {
+			added, err := addScopeToNode(src, sc)
+			if err != nil {
+				return nil, err
+			}
+			if added {
+				rep.ScopesLifted++
+				src.UpdatedAt = ts
+				changed = true
+			}
+		}
+	}
+
 	// 3. Preserve prose notes on active f: nodes as scoped knowledge nodes.
 	for _, n := range cloned.sortedNodes() {
 		if n.Kind != "file" || n.Status != "active" || strings.TrimSpace(n.Body) == "" {
@@ -347,6 +407,23 @@ func (s *Store) migrate(opts migrateOptions) (*migrateReport, error) {
 							}
 						}
 					}
+					if e.Rel == "relates" {
+						var dk *Node
+						var fileID string
+						if toPrune[e.Src] && (strings.HasPrefix(e.Dst, "d:") || strings.HasPrefix(e.Dst, "k:")) {
+							fileID, dk = e.Src, cloned.Nodes[e.Dst]
+						} else if toPrune[e.Dst] && (strings.HasPrefix(e.Src, "d:") || strings.HasPrefix(e.Src, "k:")) {
+							fileID, dk = e.Dst, cloned.Nodes[e.Src]
+						}
+						if dk != nil && live(dk) && strings.HasPrefix(fileID, "f:") {
+							if sc, err := normalizeScope(fileID[2:]); err == nil && !contains(nodeScopes(dk), sc) {
+								// Only fail if the file node was active before pruning (archived f: nodes were not lifted by step 2b).
+								if fNode := s.Graph.Nodes[fileID]; fNode != nil && fNode.Status == "active" {
+									return nil, fmt.Errorf("refusing to prune %s: relates scope on %s not lifted", fileID, dk.ID)
+								}
+							}
+						}
+					}
 					delete(cloned.Edges, key)
 					rep.EdgesPruned++
 				}
@@ -365,6 +442,11 @@ func (s *Store) migrate(opts migrateOptions) (*migrateReport, error) {
 	gitignoreNeedsUpdate := err != nil || !bytes.Equal(curIgnore, []byte(canonicalGitignore))
 	rep.GitignoreSync = gitignoreNeedsUpdate
 
+	for _, n := range cloned.Nodes {
+		if live(n) && (n.Kind == "decision" || n.Kind == "knowledge") && len(nodeScopes(n)) == 0 {
+			rep.UnscopedActive++
+		}
+	}
 	rep.Nodes = len(cloned.Nodes)
 	rep.Edges = len(cloned.Edges)
 	rep.Attempts = len(cloned.Attempts)

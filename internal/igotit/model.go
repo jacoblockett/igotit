@@ -96,7 +96,7 @@ const (
 )
 
 func isGlobScope(scope string) bool {
-	return strings.ContainsAny(scope, "*?[")
+	return strings.ContainsAny(scope, "*?")
 }
 
 func isConcreteFileScope(scope string) bool {
@@ -120,11 +120,6 @@ func normalizeScope(raw string) (string, error) {
 		if seg == ".." {
 			return "", fmt.Errorf("parent traversal is forbidden in scope: %q", raw)
 		}
-		if seg != "" && seg != "**" && strings.ContainsAny(seg, "*?[") {
-			if _, err := path.Match(seg, ""); err != nil {
-				return "", fmt.Errorf("invalid glob syntax in scope %q: %w", raw, err)
-			}
-		}
 	}
 	s = path.Clean(s)
 	if s == "." {
@@ -134,6 +129,40 @@ func normalizeScope(raw string) (string, error) {
 		s += "/"
 	}
 	return s, nil
+}
+
+// matchWildcard matches * and ? within a single path segment while treating
+// brackets like [slug] and [id] as literal characters.
+func matchWildcard(pattern, text string) bool {
+	p := []rune(pattern)
+	t := []rune(text)
+	pi, ti := 0, 0
+	starIdx := -1
+	matchIdx := 0
+	for ti < len(t) {
+		if pi < len(p) && (p[pi] == '?' || p[pi] == t[ti]) {
+			pi++
+			ti++
+			continue
+		}
+		if pi < len(p) && p[pi] == '*' {
+			starIdx = pi
+			matchIdx = ti
+			pi++
+			continue
+		}
+		if starIdx != -1 {
+			pi = starIdx + 1
+			matchIdx++
+			ti = matchIdx
+			continue
+		}
+		return false
+	}
+	for pi < len(p) && p[pi] == '*' {
+		pi++
+	}
+	return pi == len(p)
 }
 
 func matchSegments(pat, target []string) bool {
@@ -147,12 +176,10 @@ func matchSegments(pat, target []string) bool {
 			pi++
 			continue
 		}
-		if pi < len(pat) {
-			if ok, err := path.Match(pat[pi], target[ti]); err == nil && ok {
-				pi++
-				ti++
-				continue
-			}
+		if pi < len(pat) && matchWildcard(pat[pi], target[ti]) {
+			pi++
+			ti++
+			continue
 		}
 		if starIdx != -1 {
 			pi = starIdx + 1
@@ -178,6 +205,9 @@ func matchScope(scope, targetPath string) bool {
 	if tp == "" || tp == "." {
 		return false
 	}
+	if tp == sc {
+		return true
+	}
 	if strings.HasSuffix(sc, "/") {
 		if isGlobScope(sc) {
 			dirPat := strings.Split(strings.TrimSuffix(sc, "/"), "/")
@@ -198,7 +228,7 @@ func matchScope(scope, targetPath string) bool {
 	if isGlobScope(sc) {
 		return matchSegments(strings.Split(sc, "/"), strings.Split(tp, "/"))
 	}
-	return tp == sc
+	return false
 }
 
 func nodeScopes(n *Node) []string {

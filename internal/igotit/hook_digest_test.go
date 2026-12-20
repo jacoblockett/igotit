@@ -160,3 +160,16 @@ func TestDigestReportsAffectedStaleTasksAndSuggestions(t *testing.T) {
 		t.Fatalf("unexpected digest report: %+v", rep)
 	}
 }
+
+func TestHookSessionStartCompactsPinnedRules(t *testing.T) {
+	root := fresh(t)
+	body := "Detailed architectural policy explaining why this invariant exists and what alternatives were rejected in previous reviews. "
+	body = body + body + body + body
+	for i := range 9 {
+		run(t, root, "", 0, "create", "decision", "Pinned Policy", "--id", "pol-"+string(rune('a'+i)), "--body", body, "--pin")
+	}
+	run(t, root, "", 0, "create", "task", "Follow-up task", "--id", "next-task", "--status", "open")
+	out, _ := runHookCmd(t, root, `{"session_id":"ss1","hook_event_name":"SessionStart"}`, 0, "session-start", "--agent", "claude-code")
+	has(t, out, "d:pol-a", "d:pol-i", "(use igotit show d:pol-a)", "t:next-task")
+	lacks(t, out, "[truncated]")
+}

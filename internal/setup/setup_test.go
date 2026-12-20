@@ -359,3 +359,23 @@ func TestHookInstallPreserveRemoveAndMalformedJSON(t *testing.T) {
 		t.Fatal("--no-hooks created settings.json")
 	}
 }
+
+func TestSyncForMigrateWarnsOnCustomLinesInBlock(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	project := filepath.Join(root, "project")
+	_ = os.MkdirAll(home, 0755)
+	_ = os.MkdirAll(project, 0755)
+
+	agentsMD := filepath.Join(project, "AGENTS.md")
+	put(t, agentsMD, "<!-- igotit:start -->\n## igotit\n- `igotit brief`: Load current context and active tasks at session start.\nNever pull active requirements from /legacy.\n<!-- igotit:end -->\n")
+
+	var out, stderr bytes.Buffer
+	_, code := syncForMigrateInternal(project, home, "codex", false, true, &out, &stderr)
+	if code != 0 {
+		t.Fatalf("syncForMigrate dry-run failed (%d): %s", code, stderr.String())
+	}
+	if !strings.Contains(out.String(), "NOTE: custom lines") || !strings.Contains(out.String(), "Never pull active requirements from /legacy.") {
+		t.Fatalf("expected custom line warning, got:\n%s", out.String())
+	}
+}

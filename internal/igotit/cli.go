@@ -336,7 +336,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 			return inputError(err)
 		}
 		return runRead(resolveBase, budget, asJSON, false, out, runtimeError, func(s *Store) ([]Item, error) {
-			return s.brief()
+			return s.briefForBudget(budget)
 		})
 
 	case "context":
@@ -425,13 +425,14 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		return 0
 
 	case "get":
-		fs := newFlags("get", "igotit get <KIND> [--status STATUS] [--tag TAG] [--ready] [--all] [--budget 800] [--json]")
+		fs := newFlags("get", "igotit get <KIND> [--status STATUS] [--tag TAG] [--ready] [--unscoped] [--all] [--budget 800] [--json]")
 		var status, tag string
-		var ready, includeAll, asJSON bool
+		var ready, unscoped, includeAll, asJSON bool
 		var budget int
 		fs.StringVar(&status, "status", "", "filter by exact status")
 		fs.StringVar(&tag, "tag", "", "filter by tag(s), comma-separated")
 		fs.BoolVar(&ready, "ready", false, "only open unblocked tasks")
+		fs.BoolVar(&unscoped, "unscoped", false, "only nodes with no file scope or file-governing edge")
 		fs.BoolVar(&includeAll, "all", false, "include archived, superseded, done, and wontfix nodes")
 		fs.IntVar(&budget, "budget", 800, "maximum output tokens")
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
@@ -454,7 +455,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 			return inputError(fmt.Errorf("unknown status %q", status))
 		}
 		return runRead(resolveBase, budget, asJSON, false, out, runtimeError, func(s *Store) ([]Item, error) {
-			return s.listNodes(kind, tag, status, ready, includeAll)
+			return s.listNodes(kind, tag, status, ready, unscoped, includeAll)
 		})
 
 	case "search":
@@ -576,6 +577,9 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if budget <= 0 {
 			budget = defaultHookBudg
 		}
+		if !fs.Changed("budget") && normalizeHookEvent(eventArg) == "session-start" {
+			budget = 1000
+		}
 		base, err := resolveBase()
 		if err != nil {
 			return writeHookNoop(out)
@@ -650,7 +654,9 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		} else if err != nil {
 			return inputError(err)
 		}
-		if fs.NArg() != 0 {
+		if fs.Changed("rollback") && opts.rollback == "latest" && fs.NArg() == 1 {
+			opts.rollback = fs.Arg(0)
+		} else if fs.NArg() != 0 {
 			return inputError(fmt.Errorf("migrate takes no positional arguments"))
 		}
 		if opts.rollback != "" && (opts.dryRun || opts.keepFiles || opts.pruneArchivedFiles) {

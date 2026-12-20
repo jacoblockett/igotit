@@ -89,8 +89,8 @@ func TestMigrateLosslessIdempotentAndRollback(t *testing.T) {
 		t.Fatalf("idempotent migrate created extra backup: %v", entries)
 	}
 
-	// 4. Rollback restores exact byte-for-byte original ledger and rebuilds cache.
-	rbOut := run(t, root, "", 0, "migrate", "--rollback")
+	// 4. Rollback restores exact byte-for-byte original ledger and rebuilds cache (both --rollback and --rollback <file>).
+	rbOut := run(t, root, "", 0, "migrate", "--rollback", entries[0].Name())
 	has(t, rbOut, "Rolled back to "+entries[0].Name())
 	if !bytes.Equal(origLedger, read(t, ledgerPath)) {
 		t.Fatal("rollback did not restore original ledger byte-for-byte")
@@ -124,4 +124,52 @@ func TestMigrateKeepFilesAndPruneArchivedFiles(t *testing.T) {
 	// Rule scope remains intact and check passes cleanly with zero orphans.
 	has(t, run(t, root, "", 0, "context", "a.go"), "d:r")
 	run(t, root, "", 0, "check")
+}
+
+func TestMigrateRelatesContractPropagationBracketRouteAndUnscoped(t *testing.T) {
+	root := fresh(t)
+	bracket := "apps/web/src/routes/(admin)/admin/feedback/[slug]/+page.svelte"
+	put(t, root, bracket, "<h1>Feedback</h1>")
+	put(t, root, "src/md.js", "export const sanitize = (s) => s;")
+	put(t, root, "src/editor.svelte", "<div />")
+
+	apply(t, root, `{"op":"upsert","id":"f:apps/web/src/routes/(admin)/admin/feedback/[slug]/+page.svelte","title":"Feedback detail"}
+{"op":"upsert","id":"f:src/md.js","title":"Markdown sanitizer"}
+{"op":"upsert","id":"f:src/editor.svelte","title":"Editor"}
+{"op":"upsert","id":"c:symbol:md-safe","title":"Safe markdown"}
+{"op":"edge","src":"f:src/md.js","rel":"handles","dst":"c:symbol:md-safe"}
+{"op":"upsert","id":"d:md-policy","title":"Sanitize all HTML"}
+{"op":"edge","src":"d:md-policy","rel":"governs","dst":"c:symbol:md-safe"}
+{"op":"upsert","id":"d:editor-choice","title":"Use CodeMirror 6"}
+{"op":"edge","src":"f:src/editor.svelte","rel":"relates","dst":"d:editor-choice"}
+{"op":"upsert","id":"d:bracket-spec","title":"Mirror portal layout"}
+{"op":"edge","src":"d:bracket-spec","rel":"governs","dst":"f:apps/web/src/routes/(admin)/admin/feedback/[slug]/+page.svelte"}
+{"op":"upsert","id":"d:workspace-wide","title":"No em dashes"}`)
+
+	jout := run(t, root, "", 0, "migrate", "--prune-archived-files", "--graph-only", "--json")
+	var rep migrateReport
+	if err := json.Unmarshal([]byte(jout), &rep); err != nil {
+		t.Fatalf("bad migrate json: %v\n%s", err, jout)
+	}
+	if rep.UnscopedActive != 1 {
+		t.Fatalf("expected 1 unscoped active decision, got %d (%+v)", rep.UnscopedActive, rep)
+	}
+
+	// Bracketed route survives pruning and still fires in context + hook pre-tool.
+	has(t, run(t, root, "", 0, "context", bracket), "d:bracket-spec")
+	hBracket, _ := runHookCmd(t, root, `{"session_id":"h1","tool_name":"Read","tool_input":{"file_path":"`+bracket+`"}}`, 0, "pre-tool", "--agent", "claude-code")
+	has(t, hBracket, "d:bracket-spec")
+
+	// Contract-governed decision received 1-hop file scope.
+	hMd, _ := runHookCmd(t, root, `{"session_id":"h1","tool_name":"Read","tool_input":{"file_path":"src/md.js"}}`, 0, "pre-tool", "--agent", "claude-code")
+	has(t, hMd, "d:md-policy")
+
+	// f: -relates-> d: lifted onto d:editor-choice.
+	hEd, _ := runHookCmd(t, root, `{"session_id":"h1","tool_name":"Read","tool_input":{"file_path":"src/editor.svelte"}}`, 0, "pre-tool", "--agent", "claude-code")
+	has(t, hEd, "d:editor-choice")
+
+	// get decisions --unscoped returns only d:workspace-wide.
+	unscoped := run(t, root, "", 0, "get", "decisions", "--unscoped")
+	has(t, unscoped, "d:workspace-wide")
+	lacks(t, unscoped, "d:md-policy", "d:editor-choice", "d:bracket-spec")
 }

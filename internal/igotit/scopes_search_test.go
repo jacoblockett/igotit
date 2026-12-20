@@ -62,3 +62,38 @@ func TestRelaxedBM25SearchAndBriefActiveDecisions(t *testing.T) {
 	briefOut := run(t, root, "", 0, "brief")
 	has(t, briefOut, "d:sqlite-cache [active]: Use SQLite read cache [internal/store.go]", "d:go-errors [active]: Prefer plain Go errors")
 }
+
+func TestBracketedRouteScopesAndPinnedCompaction(t *testing.T) {
+	root := fresh(t)
+	bracketFile := "apps/web/src/routes/(admin)/admin/feedback/[slug]/+page.svelte"
+	dynamicFile := "apps/web/src/routes/(portal)/[surface]/[slug]/+page.server.js"
+	put(t, root, bracketFile, "<h1>v1</h1>")
+	put(t, root, dynamicFile, "export const load = () => {};")
+
+	if !isConcreteFileScope(bracketFile) || !isConcreteFileScope(dynamicFile) {
+		t.Fatal("bracketed route paths must be treated as concrete file scopes")
+	}
+	run(t, root, "", 0, "create", "decision", "Bracket rule", "--id", "br-rule", "--scope", bracketFile)
+	run(t, root, "", 0, "create", "knowledge", "Bracket warning", "--id", "br-warn", "--warn", "--scope", dynamicFile)
+	run(t, root, "", 0, "create", "decision", "Other glob rule", "--id", "glob-rule", "--scope", "apps/web/src/routes/**/+page.svelte")
+
+	has(t, run(t, root, "", 0, "context", bracketFile), "d:br-rule", "d:glob-rule")
+	lacks(t, run(t, root, "", 0, "context", "apps/web/src/routes/(admin)/admin/feedback/s/+page.svelte"), "d:br-rule")
+	has(t, run(t, root, "", 0, "context", dynamicFile), "k:br-warn")
+
+	// Scoped warning on bracketed path detects [PRIOR_CODE] after disk change.
+	run(t, root, "", 0, "check")
+	put(t, root, dynamicFile, "export const load = () => ({ changed: true });")
+	has(t, run(t, root, "", 3, "check"), "[PRIOR_CODE] [STALE] warning k:br-warn")
+
+	// Pinned compaction prevents brief overflow when many pinned nodes carry long bodies.
+	body := "A detailed architectural invariant explaining constraints, rejected alternatives, and operational requirements for this workspace. "
+	body = body + body + body + body
+	for i := range 9 {
+		run(t, root, "", 0, "create", "decision", "Pinned Rule", "--id", "pin-"+string(rune('a'+i)), "--body", body, "--pin")
+	}
+	run(t, root, "", 0, "create", "task", "Active task remains visible", "--id", "visible-task", "--status", "in_progress")
+	briefOut := run(t, root, "", 0, "brief", "--budget", "1000")
+	has(t, briefOut, "d:pin-a", "d:pin-i", "(use igotit show d:pin-a)", "t:visible-task")
+}
+

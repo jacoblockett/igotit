@@ -575,7 +575,7 @@ func runHook(cwd, eventArg, agentArg string, budget int, in io.Reader, out, stde
 
 	switch event {
 	case "session-start":
-		items, err := s.brief()
+		items, err := s.briefForBudget(budget)
 		if err != nil || len(items) == 0 {
 			return writeHookNoop(out)
 		}
