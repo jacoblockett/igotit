@@ -243,6 +243,30 @@ func (s *Store) upsert(op Operation) (*Node, error) {
 			n.Meta["contract_kind"] = strings.SplitN(id[2:], ":", 2)[0]
 		}
 	}
+	if rawScopes, ok := n.Meta["scopes"].([]any); ok {
+		seenScope := map[string]bool{}
+		clean := make([]string, 0, len(rawScopes))
+		for _, item := range rawScopes {
+			s, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("meta.scopes must contain strings")
+			}
+			sc, err := normalizeScope(s)
+			if err != nil {
+				return nil, err
+			}
+			if !seenScope[sc] {
+				seenScope[sc] = true
+				clean = append(clean, sc)
+			}
+		}
+		sort.Strings(clean)
+		arr := make([]any, len(clean))
+		for i, sc := range clean {
+			arr[i] = sc
+		}
+		n.Meta["scopes"] = arr
+	}
 	if err := validateNode(n); err != nil {
 		return nil, err
 	}
@@ -251,6 +275,20 @@ func (s *Store) upsert(op Operation) (*Node, error) {
 	}
 	if err := s.stamp(n); err != nil {
 		return nil, err
+	}
+	if n.Kind == "knowledge" && nodeWarn(n) {
+		for _, sc := range nodeScopes(n) {
+			if !isConcreteFileScope(sc) {
+				continue
+			}
+			h, _, err := diskStampWithBase(s.Root, s.resolvedRoot, sc)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+			if h != "" {
+				setWarnCodeHash(n, "f:"+sc, h)
+			}
+		}
 	}
 	n.UpdatedAt = now()
 	s.Graph.Nodes[id] = n
@@ -453,6 +491,18 @@ func (s *Store) applyOne(op Operation) error {
 								return err
 							}
 							setWarnCodeHash(n, e.Dst, h)
+						}
+					}
+					if nodeWarn(n) {
+						for _, sc := range nodeScopes(n) {
+							if !isConcreteFileScope(sc) {
+								continue
+							}
+							h, _, err := diskStampWithBase(s.Root, s.resolvedRoot, sc)
+							if err != nil {
+								return err
+							}
+							setWarnCodeHash(n, "f:"+sc, h)
 						}
 					}
 				}

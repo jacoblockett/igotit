@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,9 +89,158 @@ const (
 	maxListItemBytes     = 128
 	maxAttemptTriedBytes = 512
 	maxAttemptOutBytes   = 1024
+	maxScopeCount        = 64
+	maxDenyPatternBytes  = 256
 	maxBatchBytes        = 4 << 20
 	maxBatchOps          = 2000
 )
+
+func isGlobScope(scope string) bool {
+	return strings.ContainsAny(scope, "*?[")
+}
+
+func isConcreteFileScope(scope string) bool {
+	return !isGlobScope(scope) && !strings.HasSuffix(scope, "/")
+}
+
+func normalizeScope(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "f:") {
+		s = s[2:]
+	}
+	s = strings.ReplaceAll(s, `\`, "/")
+	for strings.HasPrefix(s, "./") {
+		s = strings.TrimPrefix(s, "./")
+	}
+	if s == "" || strings.HasPrefix(s, "/") || strings.ContainsAny(s, ":\x00\r\n") {
+		return "", fmt.Errorf("expected a relative scope path or glob: %q", raw)
+	}
+	dir := strings.HasSuffix(s, "/")
+	for _, seg := range strings.Split(s, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("parent traversal is forbidden in scope: %q", raw)
+		}
+		if seg != "" && seg != "**" && strings.ContainsAny(seg, "*?[") {
+			if _, err := path.Match(seg, ""); err != nil {
+				return "", fmt.Errorf("invalid glob syntax in scope %q: %w", raw, err)
+			}
+		}
+	}
+	s = path.Clean(s)
+	if s == "." {
+		return "", fmt.Errorf("scope must name a file, directory, or glob: %q", raw)
+	}
+	if dir && !strings.HasSuffix(s, "/") {
+		s += "/"
+	}
+	return s, nil
+}
+
+func matchSegments(pat, target []string) bool {
+	pi, ti := 0, 0
+	starIdx := -1
+	matchIdx := 0
+	for ti < len(target) {
+		if pi < len(pat) && pat[pi] == "**" {
+			starIdx = pi
+			matchIdx = ti
+			pi++
+			continue
+		}
+		if pi < len(pat) {
+			if ok, err := path.Match(pat[pi], target[ti]); err == nil && ok {
+				pi++
+				ti++
+				continue
+			}
+		}
+		if starIdx != -1 {
+			pi = starIdx + 1
+			matchIdx++
+			ti = matchIdx
+			continue
+		}
+		return false
+	}
+	for pi < len(pat) && pat[pi] == "**" {
+		pi++
+	}
+	return pi == len(pat)
+}
+
+func matchScope(scope, targetPath string) bool {
+	sc, err := normalizeScope(scope)
+	if err != nil {
+		return false
+	}
+	tp := strings.TrimPrefix(strings.ReplaceAll(targetPath, `\`, "/"), "f:")
+	tp = path.Clean(tp)
+	if tp == "" || tp == "." {
+		return false
+	}
+	if strings.HasSuffix(sc, "/") {
+		if isGlobScope(sc) {
+			dirPat := strings.Split(strings.TrimSuffix(sc, "/"), "/")
+			tSegs := strings.Split(tp, "/")
+			if len(tSegs) > len(dirPat) && matchSegments(dirPat, tSegs[:len(tSegs)-1]) {
+				return true
+			}
+			// Also allow ** inside directory prefix to match nested directories.
+			for i := 1; i < len(tSegs); i++ {
+				if matchSegments(dirPat, tSegs[:i]) {
+					return true
+				}
+			}
+			return false
+		}
+		return strings.HasPrefix(tp, sc)
+	}
+	if isGlobScope(sc) {
+		return matchSegments(strings.Split(sc, "/"), strings.Split(tp, "/"))
+	}
+	return tp == sc
+}
+
+func nodeScopes(n *Node) []string {
+	if n == nil || n.Meta == nil {
+		return nil
+	}
+	raw, ok := n.Meta["scopes"].([]any)
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, v := range raw {
+		if s, ok := v.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func nodeWarn(n *Node) bool {
+	if n == nil || n.Meta == nil {
+		return false
+	}
+	b, _ := n.Meta["warn"].(bool)
+	return b
+}
+
+func nodeEnforce(n *Node) string {
+	if n == nil || n.Meta == nil {
+		return ""
+	}
+	s, _ := n.Meta["enforce"].(string)
+	return s
+}
+
+func nodeDenyPattern(n *Node) string {
+	if n == nil || n.Meta == nil {
+		return ""
+	}
+	s, _ := n.Meta["deny_pattern"].(string)
+	return s
+}
 
 func normalizePath(s string) (string, error) {
 	s = strings.ReplaceAll(s, `\`, "/")
@@ -185,7 +335,7 @@ func validateNode(n *Node) error {
 	}
 	for key, value := range n.Meta {
 		switch key {
-		case "aliases", "exports":
+		case "aliases", "exports", "scopes":
 			a, ok := value.([]any)
 			if !ok {
 				return fmt.Errorf("meta.%s must be an array of strings", key)
@@ -193,6 +343,8 @@ func validateNode(n *Node) error {
 			limit := maxAliasCount
 			if key == "exports" {
 				limit = maxExportCount
+			} else if key == "scopes" {
+				limit = maxScopeCount
 			}
 			if len(a) > limit {
 				return fmt.Errorf("meta.%s exceeds limit of %d items", key, limit)
@@ -204,6 +356,33 @@ func validateNode(n *Node) error {
 				}
 				if len(s) > maxListItemBytes {
 					return fmt.Errorf("meta.%s item exceeds %d bytes", key, maxListItemBytes)
+				}
+				if key == "scopes" {
+					if _, err := normalizeScope(s); err != nil {
+						return err
+					}
+				}
+			}
+		case "warn":
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("meta.warn must be boolean")
+			}
+		case "enforce":
+			s, ok := value.(string)
+			if !ok || (s != "warn" && s != "block") {
+				return fmt.Errorf("meta.enforce must be \"warn\" or \"block\"")
+			}
+		case "deny_pattern":
+			s, ok := value.(string)
+			if !ok {
+				return fmt.Errorf("meta.deny_pattern must be a string")
+			}
+			if len(s) > maxDenyPatternBytes {
+				return fmt.Errorf("meta.deny_pattern exceeds %d bytes", maxDenyPatternBytes)
+			}
+			if s != "" {
+				if _, err := regexp.Compile(s); err != nil {
+					return fmt.Errorf("meta.deny_pattern invalid regex: %w", err)
 				}
 			}
 		case "is_dir":

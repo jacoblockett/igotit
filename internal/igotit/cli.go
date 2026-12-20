@@ -50,7 +50,10 @@ Query & audit:
   context       show governing rules, warnings, tasks, and linked neighbors
   search        BM25 full-text search across the graph
   status        summarize graph counts, drift, and active tags
-  check         validate invariants, drift, cycles, and unmapped git files
+  check         validate invariants, drift, cycles, and optional unmapped git files
+  hook          deterministic JIT context injection and hard guard hook handler
+  digest        post-session consolidation report over git changes
+  migrate       lossless reversible migration from v1 graphs to scoped JIT memory
 
 Use "igotit help <command>" or "igotit <command> --help" for command options.
 Exit codes: 0 success, 1 runtime/I/O, 2 invalid input, 3 audit issues.
@@ -455,14 +458,15 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		})
 
 	case "search":
-		fs := newFlags("search", "igotit search <QUERY> [--kind KIND] [--tag TAG] [--status STATUS] [--all] [--budget 800] [--json]")
+		fs := newFlags("search", "igotit search <QUERY> [--kind KIND] [--tag TAG] [--status STATUS] [--all] [--strict] [--budget 800] [--json]")
 		var kind, tag, status string
-		var includeAll, asJSON bool
+		var includeAll, strict, asJSON bool
 		var budget int
 		fs.StringVar(&kind, "kind", "", "node kind (file, contract, knowledge, decision, task)")
 		fs.StringVar(&tag, "tag", "", "filter by tag(s), comma-separated")
 		fs.StringVar(&status, "status", "", "filter by exact status")
 		fs.BoolVar(&includeAll, "all", false, "include archived, superseded, done, and wontfix nodes")
+		fs.BoolVar(&strict, "strict", false, "require all query terms to match (disable relaxed OR fallback)")
 		fs.IntVar(&budget, "budget", 800, "maximum output tokens")
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
 		if helped, err := parse(fs, cmdArgs); helped {
@@ -488,7 +492,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		activeOnly := !includeAll && status == ""
 		query := fs.Arg(0)
 		return runRead(resolveBase, budget, asJSON, false, out, runtimeError, func(s *Store) ([]Item, error) {
-			return s.find(query, kind, tag, status, activeOnly)
+			return s.find(query, kind, tag, status, activeOnly, strict)
 		})
 
 	case "status":
@@ -508,9 +512,10 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		})
 
 	case "check":
-		fs := newFlags("check", "igotit check [--git] [--warn] [--json]")
-		var withGit, warn, asJSON bool
-		fs.BoolVar(&withGit, "git", false, "audit unmapped git changes")
+		fs := newFlags("check", "igotit check [--git] [--require-mapped] [--warn] [--json]")
+		var withGit, requireMapped, warn, asJSON bool
+		fs.BoolVar(&withGit, "git", false, "check git workspace changes for stale drift")
+		fs.BoolVar(&requireMapped, "require-mapped", false, "require every modified or untracked git file to have a file node")
 		fs.BoolVar(&warn, "warn", false, "exit zero even if issues are found")
 		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
 		if helped, err := parse(fs, cmdArgs); helped {
@@ -537,7 +542,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		if err := s.ensureCache(); err != nil {
 			return runtimeError(err)
 		}
-		items, err := s.check(withGit)
+		items, err := s.check(withGit, requireMapped)
 		if err != nil {
 			return runtimeError(err)
 		}
@@ -550,6 +555,136 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		}
 		if len(items) > 0 && !warn {
 			return 3
+		}
+		return 0
+
+	case "hook":
+		fs := newFlags("hook", "igotit hook [pre-tool|session-start|pre-invocation] [--agent AGENT] [--budget 600]")
+		var agent string
+		var budget int
+		fs.StringVar(&agent, "agent", "claude-code", "agent wire format (claude-code, gemini-cli, cursor, codex, antigravity)")
+		fs.IntVar(&budget, "budget", defaultHookBudg, "maximum advisory output tokens")
+		if helped, err := parse(fs, cmdArgs); helped {
+			return 0
+		} else if err != nil {
+			return writeHookNoop(out)
+		}
+		eventArg := ""
+		if fs.NArg() > 0 {
+			eventArg = fs.Arg(0)
+		}
+		if budget <= 0 {
+			budget = defaultHookBudg
+		}
+		base, err := resolveBase()
+		if err != nil {
+			return writeHookNoop(out)
+		}
+		return runHook(base, eventArg, agent, budget, in, out, stderr)
+
+	case "digest":
+		fs := newFlags("digest", "igotit digest [--since REF] [--json]")
+		var since string
+		var asJSON bool
+		fs.StringVar(&since, "since", "", "git ref to compare HEAD against")
+		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
+		if helped, err := parse(fs, cmdArgs); helped {
+			return 0
+		} else if err != nil {
+			return inputError(err)
+		}
+		if fs.NArg() != 0 {
+			return inputError(fmt.Errorf("digest takes no positional arguments"))
+		}
+		base, err := resolveBase()
+		if err != nil {
+			return runtimeError(err)
+		}
+		root, err := findRoot(base)
+		if err != nil {
+			return runtimeError(err)
+		}
+		s, err := openStoreRead(root)
+		if err != nil {
+			return runtimeError(err)
+		}
+		defer s.Close()
+		rep, err := s.digest(since)
+		if err != nil {
+			return runtimeError(err)
+		}
+		var b []byte
+		if asJSON {
+			b, err = encodeDigestJSON(rep)
+			if err != nil {
+				return runtimeError(err)
+			}
+		} else {
+			b = []byte(rep.formatText())
+		}
+		if _, err := out.Write(b); err != nil {
+			return runtimeError(err)
+		}
+		return 0
+
+	case "migrate":
+		fs := newFlags("migrate", "igotit migrate [--dry-run] [--rollback [BACKUP]] [--keep-files] [--prune-archived-files] [--graph-only] [--agents LIST] [--user] [--json]")
+		var opts migrateOptions
+		var asJSON bool
+		var graphOnly, userScope bool
+		var agentList string
+		fs.BoolVar(&opts.dryRun, "dry-run", false, "preview migration changes without modifying state")
+		fs.StringVar(&opts.rollback, "rollback", "", "restore ledger from backup filename or latest")
+		fs.Lookup("rollback").NoOptDefVal = "latest"
+		fs.BoolVar(&opts.keepFiles, "keep-files", false, "keep active file nodes active instead of archiving")
+		fs.BoolVar(&opts.pruneArchivedFiles, "prune-archived-files", false, "permanently delete archived file nodes and their edges after verifying lifted scopes")
+		fs.BoolVar(&graphOnly, "graph-only", false, "skip refreshing skill, instruction, and hook files")
+		fs.BoolVar(&userScope, "user", false, "sync agent files at user scope")
+		fs.StringVar(&agentList, "agents", "", "comma-separated agents or 'all' (defaults to detected)")
+		fs.BoolVar(&asJSON, "json", false, "structured JSON output")
+		_ = graphOnly
+		_ = userScope
+		_ = agentList
+		if helped, err := parse(fs, cmdArgs); helped {
+			return 0
+		} else if err != nil {
+			return inputError(err)
+		}
+		if fs.NArg() != 0 {
+			return inputError(fmt.Errorf("migrate takes no positional arguments"))
+		}
+		if opts.rollback != "" && (opts.dryRun || opts.keepFiles || opts.pruneArchivedFiles) {
+			return inputError(fmt.Errorf("--rollback cannot be combined with --dry-run, --keep-files, or --prune-archived-files"))
+		}
+		base, err := resolveBase()
+		if err != nil {
+			return runtimeError(err)
+		}
+		root, err := findRoot(base)
+		if err != nil {
+			return runtimeError(err)
+		}
+		s, err := openStore(root)
+		if err != nil {
+			return runtimeError(err)
+		}
+		defer s.Close()
+		rep, err := s.migrate(opts)
+		if err != nil {
+			return runtimeError(err)
+		}
+		if asJSON {
+			b, err := json.Marshal(rep)
+			if err != nil {
+				return runtimeError(err)
+			}
+			if _, err := out.Write(append(b, '\n')); err != nil {
+				return runtimeError(err)
+			}
+		} else {
+			if _, err := out.Write([]byte(rep.formatText())); err != nil {
+				return runtimeError(err)
+			}
 		}
 		return 0
 
@@ -713,10 +848,10 @@ Use "igotit create <kind> --help" for kind-specific flags.
 	}
 	fs := pflag.NewFlagSet("create "+kind, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var idArg, body, status, lines, isText, notText string
+	var idArg, body, status, lines, isText, notText, enforce, denyPattern string
 	var priority int
-	var pin, asJSON bool
-	var tags, aliases, exports, relates []string
+	var pin, warnFlag, asJSON bool
+	var tags, aliases, exports, relates, scopes []string
 
 	fs.StringVar(&body, "body", "", "detailed description")
 	fs.StringSliceVar(&tags, "tag", nil, "tag(s) to attach (repeatable or comma-separated)")
@@ -730,19 +865,28 @@ Use "igotit create <kind> --help" for kind-specific flags.
 		fs.StringVar(&lines, "lines", "", "line range anchor (e.g. 42-88)")
 	case "contract":
 		fs.StringVar(&lines, "lines", "", "line range anchor (e.g. 42-88)")
+		fs.StringSliceVar(&scopes, "scope", nil, "file path, directory prefix, or glob scope(s)")
 	case "knowledge":
 		fs.StringVar(&idArg, "id", "", "custom slug or k:<slug>")
 		fs.StringVar(&isText, "is", "", "clarification: what this IS")
 		fs.StringVar(&notText, "not", "", "clarification: what this is NOT")
 		fs.StringSliceVar(&aliases, "alias", nil, "misnomer or alias terms")
+		fs.StringSliceVar(&scopes, "scope", nil, "file path, directory prefix, or glob scope(s)")
+		fs.BoolVar(&warnFlag, "warn", false, "mark as a durable trap/warning")
+		fs.StringVar(&enforce, "enforce", "", "enforcement mode: warn or block")
+		fs.StringVar(&denyPattern, "deny-pattern", "", "regex blocking matching write/edit content when --enforce block")
 		fs.StringVar(&lines, "lines", "", "line range anchor")
 	case "decision":
 		fs.StringVar(&idArg, "id", "", "custom slug or d:<slug>")
+		fs.StringSliceVar(&scopes, "scope", nil, "file path, directory prefix, or glob scope(s)")
+		fs.StringVar(&enforce, "enforce", "", "enforcement mode: warn or block")
+		fs.StringVar(&denyPattern, "deny-pattern", "", "regex blocking matching write/edit content when --enforce block")
 		fs.StringVar(&lines, "lines", "", "line range anchor")
 	case "task":
 		fs.StringVar(&idArg, "id", "", "custom slug or t:<slug>")
 		fs.StringVar(&status, "status", "open", "task status (open, in_progress, blocked, done, wontfix)")
 		fs.IntVar(&priority, "priority", 2, "task priority (0..3)")
+		fs.StringSliceVar(&scopes, "scope", nil, "file path, directory prefix, or glob scope(s)")
 		fs.StringVar(&lines, "lines", "", "line range anchor")
 	}
 
@@ -867,6 +1011,26 @@ Use "igotit create <kind> --help" for kind-specific flags.
 		}
 		op.Meta["exports"] = arr
 	}
+	if cleanScopes := splitCSV(scopes); len(cleanScopes) > 0 {
+		arr := make([]any, len(cleanScopes))
+		for i, v := range cleanScopes {
+			sc, err := normalizeScope(v)
+			if err != nil {
+				return inputError(err)
+			}
+			arr[i] = sc
+		}
+		op.Meta["scopes"] = arr
+	}
+	if fs.Changed("warn") {
+		op.Meta["warn"] = warnFlag
+	}
+	if enforce != "" {
+		op.Meta["enforce"] = enforce
+	}
+	if denyPattern != "" {
+		op.Meta["deny_pattern"] = denyPattern
+	}
 
 	node, err := s.upsert(op)
 	if err != nil {
@@ -940,8 +1104,25 @@ func runSet(resolveBase func() (string, error), rawID, prop, val string, asJSON 
 			return inputError(fmt.Errorf("pinned must be true or false"))
 		}
 		op.Pinned = &b
-	case "lines", "is", "not":
+	case "lines", "is", "not", "enforce", "deny_pattern":
 		op.Meta[strings.ToLower(prop)] = val
+	case "warn":
+		b, err := strconv.ParseBool(val)
+		if err != nil {
+			return inputError(fmt.Errorf("warn must be true or false"))
+		}
+		op.Meta["warn"] = b
+	case "scopes":
+		items := splitCSV([]string{val})
+		arr := make([]any, len(items))
+		for i, v := range items {
+			sc, err := normalizeScope(v)
+			if err != nil {
+				return inputError(err)
+			}
+			arr[i] = sc
+		}
+		op.Meta["scopes"] = arr
 	case "exports", "aliases":
 		items := splitCSV([]string{val})
 		arr := make([]any, len(items))
@@ -1293,7 +1474,7 @@ func initialize(cwd string) error {
 		return err
 	}
 	defer s.Close()
-	ignore := []byte("cache.db\ncache.db-wal\ncache.db-shm\n.lock\n.igotit-tmp-*\n")
+	ignore := []byte("cache.db\ncache.db-wal\ncache.db-shm\n.lock\n.igotit-tmp-*\n.hook-state.json\nbackups/\n")
 	if err := atomicWrite(filepath.Join(root, ".igotit", ".gitignore"), ignore, 0644); err != nil {
 		return err
 	}

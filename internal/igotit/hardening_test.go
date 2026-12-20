@@ -197,7 +197,8 @@ func TestGitAudit(t *testing.T) {
 	put(t, root, "mapped.go", "tracked role")
 	put(t, root, "a file with spaces.go", "unmapped")
 	apply(t, root, `{"op":"upsert","id":"f:mapped.go","title":"Mapped"}`)
-	out := run(t, root, "", 3, "check", "--git")
+	run(t, root, "", 0, "check", "--git")
+	out := run(t, root, "", 3, "check", "--git", "--require-mapped")
 	has(t, out, "[UNMAPPED] a file with spaces.go")
 	lacks(t, out, "[UNMAPPED] mapped.go", "cache.db", "ledger.jsonl")
 	// Without --git unmapped files are irrelevant to the graph audit.

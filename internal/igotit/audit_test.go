@@ -62,11 +62,12 @@ func TestGitAuditIsRelativeToTheMemoryRoot(t *testing.T) {
 	put(t, root, "project/inside.go", "inside")
 	project := filepath.Join(root, "project")
 	run(t, project, "", 0, "init")
-	out := run(t, project, "", 3, "check", "--git")
+	run(t, project, "", 0, "check", "--git")
+	out := run(t, project, "", 3, "check", "--git", "--require-mapped")
 	has(t, out, "[UNMAPPED] inside.go")
 	lacks(t, out, "outside.go", "project/inside.go", "ledger.jsonl")
 	apply(t, project, `{"op":"upsert","id":"f:inside.go","title":"Entry"}`)
-	run(t, project, "", 0, "check", "--git")
+	run(t, project, "", 0, "check", "--git", "--require-mapped")
 }
 
 func TestLedgerMetadataRoundTrip(t *testing.T) {

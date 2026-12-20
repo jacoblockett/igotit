@@ -352,7 +352,7 @@ func (s *Store) rebuild(ledger []byte) error {
 			}
 		}
 		extra := []string{n.ID, strings.Join(n.Tags, " ")}
-		for _, key := range []string{"exports", "aliases", "is", "not", "reason"} {
+		for _, key := range []string{"exports", "aliases", "scopes", "is", "not", "reason"} {
 			switch v := n.Meta[key].(type) {
 			case string:
 				extra = append(extra, v)
