@@ -1,6 +1,14 @@
 # igotit
 
-igotit (pronounced the funny way if you want) is a local knowledge, task, and environment graph for AI agents. It lets agents canonicalize, tag, relate, and query decisions, tasks, files, contracts, and debugging history across sessions instead of repeatedly grepping the environment, re-reading full files, or relying on stale markdown documents.
+`igotit` is a local persistent memory, decision, trap, and task engine for AI coding agents. It keeps only high-signal context that does not exist in source code and pushes matching rules directly into agent tool loops through deterministic lifecycle hooks.
+
+## What it manages
+
+- **Decisions** with path, directory, or glob scopes and immutable reversal history (`replace`)
+- **Traps and clarifications** with file-hash staleness detection (`--warn`, `[PRIOR_CODE]`)
+- **Hard write guards** enforced deterministically before edits (`--enforce block`, `--deny-pattern`)
+- **Tasks, blockers, and failed debugging attempts** that survive session resets
+- **Post-session consolidation** via `igotit digest` over git changes
 
 ## Installation
 
@@ -34,20 +42,33 @@ Move the resulting `igotit` binary onto your `PATH`.
 
 ## Initialize a project
 
-Navigate to the project you want to track and run:
-
 ```sh
 cd your-project
 igotit init
 ```
 
-`igotit init` initializes `.igotit/`, installs the `igotit` skill locally in the project, and injects the `igotit` instruction block into the project's `AGENTS.md` or agent-specific rule file.
+`igotit init` creates `.igotit/`, installs the `igotit` skill, injects a minimal instruction block into your agent rule file, and merges deterministic `igotit hook` entries into supported agent hook configs without overwriting existing settings or hooks.
+
+Pass `--no-hooks` to skip hook installation.
 
 Supported agents: Codex, Claude Code, Cursor, OpenCode, Gemini CLI, and Antigravity.
 
-## Updating
+## Upgrading from v1 workspaces
 
-To update `igotit`, re-run the installation command above. Then run `igotit init --update` to refresh existing skill and agent files.
+Run a preview first, then apply the lossless reversible migration:
+
+```sh
+igotit migrate --dry-run
+igotit migrate
+```
+
+`migrate` lifts `governs`, `warns`, `touches`, and contract file edges into `meta.scopes`, preserves warning file hashes, promotes handwritten file-node prose to scoped knowledge nodes, archives code-map file nodes without deleting history, backs up the exact original ledger to `.igotit/backups/`, and refreshes skill, instruction, and hook files.
+
+To restore the exact pre-migration ledger at any time:
+
+```sh
+igotit migrate --rollback
+```
 
 ---
 

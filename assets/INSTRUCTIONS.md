@@ -1,9 +1,9 @@
 ## igotit
 
-`igotit` is this workspace's local knowledge, task, and environment graph. Use the `igotit` skill on every task, even when not explicitly asked.
+`igotit` is this workspace's persistent memory, decision, trap, and task engine. Installed agent hooks automatically inject path-scoped decisions, clarifications, warnings, and hard write guards when you access files.
 
-- `igotit brief`: Load current context and active tasks at session start.
-- `igotit context <path-or-id>`: Inspect recorded context before changing a file, contract, or task.
-- `igotit check --git`: Verify and reconcile changes before handoff.
+- `igotit brief`: Load active tasks, failed attempts, pinned rules, and active decisions at session start.
+- Record only durable artifacts that do not exist in code: tasks, failed debugging attempts, settled decisions with `--scope`, and non-obvious traps with `--warn --scope`.
+- `igotit digest`: Review affected decisions, stale warnings, and uncovered changes before handoff.
 
-Do not orient yourself with broad searches or full-file reads before checking `igotit`. Do not bypass it with ad-hoc markdown notes or manual edits to `.igotit/`. Do not hand off with unrecorded decisions or unreconciled changes.
+Do not mirror the codebase with `file` nodes or hand-edit `.igotit/`. Use `igotit` skill commands for structured updates and `igotit replace` to reverse decisions without losing history.
