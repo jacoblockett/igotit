@@ -26,7 +26,7 @@ func (c Config) hookTarget(agent, scope string) (file, manual string) {
 		case "antigravity":
 			return c.Project + string(os.PathSeparator) + ".agents" + string(os.PathSeparator) + "hooks.json", ""
 		case "opencode":
-			return "", "OpenCode: configure a plugin/hook invoking `igotit hook pre-tool --agent claude-code` and `igotit hook session-start --agent claude-code`."
+			return "", "OpenCode: configure a plugin/hook invoking `igotit hook prompt --agent claude-code`, `igotit hook pre-tool --agent claude-code`, and `igotit hook session-start --agent claude-code`."
 		}
 	}
 	switch agent {
@@ -41,7 +41,7 @@ func (c Config) hookTarget(agent, scope string) (file, manual string) {
 	case "antigravity":
 		return c.Home + string(os.PathSeparator) + ".gemini" + string(os.PathSeparator) + "config" + string(os.PathSeparator) + "hooks.json", ""
 	case "opencode":
-		return "", "OpenCode: configure a plugin/hook invoking `igotit hook pre-tool --agent claude-code` and `igotit hook session-start --agent claude-code`."
+		return "", "OpenCode: configure a plugin/hook invoking `igotit hook prompt --agent claude-code`, `igotit hook pre-tool --agent claude-code`, and `igotit hook session-start --agent claude-code`."
 	}
 	return "", "unsupported agent"
 }
@@ -157,6 +157,18 @@ func standardEventEntries(agent string) map[string][]any {
 					},
 				},
 			},
+			"BeforeAgent": {
+				map[string]any{
+					"matcher": "*",
+					"hooks": []any{
+						map[string]any{
+							"type":    "command",
+							"command": "igotit hook prompt --agent gemini-cli",
+							"timeout": 5000,
+						},
+					},
+				},
+			},
 			"BeforeTool": {
 				map[string]any{
 					"matcher": "read_file|write_file|replace|edit_file",
@@ -178,6 +190,18 @@ func standardEventEntries(agent string) map[string][]any {
 					map[string]any{
 						"type":    "command",
 						"command": "igotit hook session-start --agent " + agent,
+						"timeout": 5,
+					},
+				},
+			},
+		},
+		"UserPromptSubmit": {
+			map[string]any{
+				"matcher": "",
+				"hooks": []any{
+					map[string]any{
+						"type":    "command",
+						"command": "igotit hook prompt --agent " + agent,
 						"timeout": 5,
 					},
 				},

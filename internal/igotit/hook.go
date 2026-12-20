@@ -22,13 +22,22 @@ const (
 )
 
 type hookPayload struct {
-	SessionID      string         `json:"session_id"`
-	ConversationID string         `json:"conversationId"`
-	HookEventName  string         `json:"hook_event_name"`
-	EventNameCamel string         `json:"hookEventName"`
-	ToolName       string         `json:"tool_name"`
-	ToolInput      map[string]any `json:"tool_input"`
-	ToolCall       *struct {
+	SessionID           string          `json:"session_id"`
+	ConversationID      string          `json:"conversationId"`
+	ConversationIDSnake string          `json:"conversation_id"`
+	HookEventName       string          `json:"hook_event_name"`
+	EventNameCamel      string          `json:"hookEventName"`
+	InvocationNum       *int            `json:"invocationNum"`
+	LastUserInput       string          `json:"lastUserInput"`
+	Prompt              json.RawMessage `json:"prompt"`
+	UserPrompt          string          `json:"user_prompt"`
+	Session             *struct {
+		SessionID  string `json:"sessionId"`
+		ProjectDir string `json:"projectDir"`
+	} `json:"session"`
+	ToolName  string         `json:"tool_name"`
+	ToolInput map[string]any `json:"tool_input"`
+	ToolCall  *struct {
 		Name string         `json:"name"`
 		Args map[string]any `json:"args"`
 	} `json:"toolCall"`
@@ -43,7 +52,40 @@ func (p *hookPayload) sessionID() string {
 	if p.ConversationID != "" {
 		return p.ConversationID
 	}
+	if p.ConversationIDSnake != "" {
+		return p.ConversationIDSnake
+	}
+	if p.Session != nil && p.Session.SessionID != "" {
+		return p.Session.SessionID
+	}
 	return "default"
+}
+
+func (p *hookPayload) promptText() string {
+	if strings.TrimSpace(p.LastUserInput) != "" {
+		return p.LastUserInput
+	}
+	if strings.TrimSpace(p.UserPrompt) != "" {
+		return p.UserPrompt
+	}
+	if len(p.Prompt) == 0 {
+		return ""
+	}
+	var asStr string
+	if err := json.Unmarshal(p.Prompt, &asStr); err == nil {
+		return asStr
+	}
+	var asObj struct {
+		Content string `json:"content"`
+		Text    string `json:"text"`
+	}
+	if err := json.Unmarshal(p.Prompt, &asObj); err == nil {
+		if asObj.Content != "" {
+			return asObj.Content
+		}
+		return asObj.Text
+	}
+	return ""
 }
 
 func (p *hookPayload) eventName() string {
@@ -74,9 +116,11 @@ func (p *hookPayload) toolArgs() map[string]any {
 }
 
 type hookSessionState struct {
-	Injected  map[string]string `json:"injected,omitempty"`
-	Pending   []string          `json:"pending,omitempty"`
-	UpdatedAt int64             `json:"updated_at"`
+	Injected       map[string]string `json:"injected,omitempty"`
+	Recalled       map[string]string `json:"recalled,omitempty"`
+	LastPromptHash string            `json:"last_prompt_hash,omitempty"`
+	Pending        []string          `json:"pending,omitempty"`
+	UpdatedAt      int64             `json:"updated_at"`
 }
 
 type hookState struct {
@@ -133,6 +177,9 @@ func (st *hookState) session(id string) *hookSessionState {
 	if s.Injected == nil {
 		s.Injected = map[string]string{}
 	}
+	if s.Recalled == nil {
+		s.Recalled = map[string]string{}
+	}
 	s.UpdatedAt = time.Now().UnixNano()
 	return s
 }
@@ -141,6 +188,8 @@ func normalizeHookEvent(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "pre-tool", "pretooluse", "beforetool", "pre_tool_use":
 		return "pre-tool"
+	case "prompt", "user-prompt", "userpromptsubmit", "user_prompt_submit", "beforeagent", "before_agent", "beforesubmitprompt", "before_submit_prompt":
+		return "prompt"
 	case "session-start", "sessionstart", "session_start":
 		return "session-start"
 	case "pre-invocation", "preinvocation", "pre_invocation":
@@ -523,10 +572,139 @@ func emitHookBlock(agent, reason string, out, stderr io.Writer) int {
 	}
 }
 
+func emitHookPrompt(agent, text string, out io.Writer) int {
+	if text == "" {
+		return writeHookNoop(out)
+	}
+	switch agent {
+	case "claude-code", "codex":
+		return writeHookJSON(out, map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName":     "UserPromptSubmit",
+				"additionalContext": text,
+			},
+		})
+	case "gemini-cli":
+		return writeHookJSON(out, map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName":     "BeforeAgent",
+				"additionalContext": text,
+			},
+		})
+	case "cursor":
+		return writeHookJSON(out, map[string]any{
+			"continue":           true,
+			"additional_context": text,
+		})
+	case "antigravity":
+		return writeHookJSON(out, map[string]any{
+			"injectSteps": []map[string]any{
+				{"systemMessage": map[string]any{"systemMessage": text}},
+			},
+		})
+	default:
+		return writeHookNoop(out)
+	}
+}
+
+func compactRecallText(id, text string, maxBytes int) string {
+	if len(text) <= maxBytes {
+		return text
+	}
+	suffix := "... (use igotit show " + id + ")"
+	keep := maxBytes - len(suffix)
+	if keep < 48 {
+		if nl := strings.IndexByte(text, '\n'); nl > 0 {
+			return text[:nl] + " (use igotit show " + id + ")"
+		}
+		return text
+	}
+	runes := []rune(text)
+	var b strings.Builder
+	for _, r := range runes {
+		if b.Len()+len(string(r)) > keep {
+			break
+		}
+		b.WriteRune(r)
+	}
+	s := strings.TrimSpace(b.String())
+	if sp := strings.LastIndexAny(s, " \t\n"); sp > len(s)/2 {
+		s = strings.TrimSpace(s[:sp])
+	}
+	return s + suffix
+}
+
+func (s *Store) buildPromptRecall(sess *hookSessionState, ledgerHash, prompt string, budget int) (string, bool) {
+	trimmed := strings.TrimSpace(prompt)
+	if trimmed == "" {
+		return "", false
+	}
+	pHash := hash([]byte(ledgerHash + "\x00" + trimmed))
+	if sess.LastPromptHash == pHash {
+		return "", false
+	}
+	items, err := s.promptRecall(trimmed, 3)
+	if err != nil || len(items) == 0 {
+		sess.LastPromptHash = pHash
+		return "", true
+	}
+	fresh := []Item{}
+	freshHashes := map[string]string{}
+	for _, item := range items {
+		itemHash := hash([]byte(ledgerHash + "\x00" + item.Text))
+		if sess.Recalled[item.ID] == itemHash {
+			continue
+		}
+		fresh = append(fresh, item)
+		freshHashes[item.ID] = itemHash
+	}
+	sess.LastPromptHash = pHash
+	if len(fresh) == 0 {
+		return "", true
+	}
+	// Compact oversized spec-lock decisions so the top matches always fit
+	// cleanly instead of collapsing into an empty "[omitted: N recalled]" note.
+	totalBytes := 0
+	for _, item := range fresh {
+		totalBytes += len(item.Text) + 1
+	}
+	limitBytes := budget * 4
+	if totalBytes > limitBytes {
+		perItemLimit := max(limitBytes/len(fresh)-4, 240)
+		compacted := make([]Item, len(fresh))
+		for i, item := range fresh {
+			compacted[i] = Item{
+				Category: item.Category,
+				ID:       item.ID,
+				Text:     compactRecallText(item.ID, item.Text, perItemLimit),
+			}
+		}
+		fresh = compacted
+	}
+	rendered := renderHookItems(fresh, budget)
+	if rendered == "" {
+		return "", true
+	}
+	renderedAny := false
+	for _, item := range fresh {
+		if strings.Contains(rendered, item.ID) {
+			sess.Recalled[item.ID] = freshHashes[item.ID]
+			renderedAny = true
+		}
+	}
+	if !renderedAny {
+		return "", true
+	}
+	return "[igotit relevant decisions & knowledge]\n" + rendered, true
+}
+
 func findHookRoot(cwd string, p *hookPayload) (string, error) {
 	candidates := []string{}
 	if p != nil && p.Cwd != "" {
 		candidates = append(candidates, p.Cwd)
+	}
+	if p != nil && p.Session != nil && p.Session.ProjectDir != "" {
+		candidates = append(candidates, p.Session.ProjectDir)
 	}
 	if p != nil {
 		candidates = append(candidates, p.WorkspacePaths...)
@@ -585,17 +763,43 @@ func runHook(cwd, eventArg, agentArg string, budget int, in io.Reader, out, stde
 		}
 		return emitHookAllow(agent, event, "igotit workspace context:\n"+text, out)
 
+	case "prompt":
+		text, dirty := s.buildPromptRecall(sess, ledgerHash, payload.promptText(), budget)
+		if dirty {
+			saveHookState(root, st)
+		}
+		if text == "" {
+			return writeHookNoop(out)
+		}
+		return emitHookPrompt(agent, text, out)
+
 	case "pre-invocation":
 		if agent != "antigravity" {
 			return writeHookNoop(out)
 		}
-		if len(sess.Pending) == 0 {
+		chunks := []string{}
+		dirty := false
+		if payload.InvocationNum == nil || *payload.InvocationNum == 0 {
+			text, changed := s.buildPromptRecall(sess, ledgerHash, payload.promptText(), budget)
+			if changed {
+				dirty = true
+			}
+			if text != "" {
+				chunks = append(chunks, text)
+			}
+		}
+		if len(sess.Pending) > 0 {
+			chunks = append(chunks, sess.Pending...)
+			sess.Pending = nil
+			dirty = true
+		}
+		if dirty {
+			saveHookState(root, st)
+		}
+		if len(chunks) == 0 {
 			return writeHookNoop(out)
 		}
-		text := strings.Join(sess.Pending, "\n\n")
-		sess.Pending = nil
-		saveHookState(root, st)
-		return emitHookAllow(agent, event, text, out)
+		return emitHookAllow(agent, event, strings.Join(chunks, "\n\n"), out)
 
 	case "pre-tool":
 		paths := extractHookPaths(root, payload.Cwd, payload.toolArgs())

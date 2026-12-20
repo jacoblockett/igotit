@@ -1,6 +1,6 @@
 # igotit
 
-`igotit` is a local persistent memory, decision, trap, and task engine for AI coding agents. It keeps only high-signal context that does not exist in source code and pushes matching rules directly into agent tool loops through deterministic lifecycle hooks.
+`igotit` is a local persistent memory, decision, trap, and task engine for AI coding agents. It keeps only high-signal context that does not exist in source code, recalls relevant decisions automatically when topics come up in prompts, and pushes file-scoped rules directly into agent tool loops through deterministic lifecycle hooks.
 
 ## What it manages
 

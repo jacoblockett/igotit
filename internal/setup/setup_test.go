@@ -289,11 +289,11 @@ func TestHookInstallPreserveRemoveAndMalformedJSON(t *testing.T) {
 
 	// Verify all 5 hook configs exist and preserve existing entries.
 	gotClaude := get(t, claudeSettings)
-	if !strings.Contains(gotClaude, "my-custom-guard.sh") || !strings.Contains(gotClaude, "igotit hook pre-tool --agent claude-code") || !strings.Contains(gotClaude, `"allow"`) {
+	if !strings.Contains(gotClaude, "my-custom-guard.sh") || !strings.Contains(gotClaude, "igotit hook pre-tool --agent claude-code") || !strings.Contains(gotClaude, "igotit hook prompt --agent claude-code") || !strings.Contains(gotClaude, `"UserPromptSubmit"`) || !strings.Contains(gotClaude, `"allow"`) {
 		t.Fatalf("unexpected claude settings:\n%s", gotClaude)
 	}
 	gotGemini := get(t, geminiSettings)
-	if !strings.Contains(gotGemini, "gem-guard.sh") || !strings.Contains(gotGemini, "igotit hook pre-tool --agent gemini-cli") || !strings.Contains(gotGemini, `"BeforeTool"`) || !strings.Contains(gotGemini, `"dark"`) {
+	if !strings.Contains(gotGemini, "gem-guard.sh") || !strings.Contains(gotGemini, "igotit hook pre-tool --agent gemini-cli") || !strings.Contains(gotGemini, "igotit hook prompt --agent gemini-cli") || !strings.Contains(gotGemini, `"BeforeAgent"`) || !strings.Contains(gotGemini, `"BeforeTool"`) || !strings.Contains(gotGemini, `"dark"`) {
 		t.Fatalf("unexpected gemini settings:\n%s", gotGemini)
 	}
 	gotAgy := get(t, agyHooks)

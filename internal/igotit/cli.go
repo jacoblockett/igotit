@@ -560,7 +560,7 @@ func Run(cwd string, args []string, in io.Reader, out, stderr io.Writer) int {
 		return 0
 
 	case "hook":
-		fs := newFlags("hook", "igotit hook [pre-tool|session-start|pre-invocation] [--agent AGENT] [--budget 600]")
+		fs := newFlags("hook", "igotit hook [pre-tool|prompt|session-start|pre-invocation] [--agent AGENT] [--budget 600]")
 		var agent string
 		var budget int
 		fs.StringVar(&agent, "agent", "claude-code", "agent wire format (claude-code, gemini-cli, cursor, codex, antigravity)")

@@ -11,7 +11,7 @@ description: >-
 
 # igotit
 
-`igotit` stores durable workspace knowledge and task state in `.igotit/ledger.jsonl`. `.igotit/cache.db` is a disposable SQLite FTS5 read index rebuilt automatically. Agent hooks push matching path-scoped context automatically before you read or edit files and enforce `--enforce block` rules deterministically.
+`igotit` stores durable workspace knowledge and task state in `.igotit/ledger.jsonl`. `.igotit/cache.db` is a disposable SQLite FTS5 read index rebuilt automatically. Agent hooks recall relevant decisions automatically when topics are mentioned in prompts, inject path-scoped context before you read or edit files, and enforce `--enforce block` rules deterministically.
 
 If `igotit` is not on `PATH`, ask the user to install `igotit` or restart their terminal and agent. Run `igotit --help` or `igotit <command> --help` for exact flags.
 

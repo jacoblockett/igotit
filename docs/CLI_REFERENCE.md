@@ -35,13 +35,13 @@ Use `igotit --help`, `igotit <command> --help`, or `igotit -v` / `igotit --versi
 | `delete <ID-OR-PATH>...` | Delete nodes and cascade edges and attempts. |
 | `batch [--file PATH] [--dry-run]` | Apply atomic NDJSON operations from stdin or file. |
 | `brief [--budget N] [--json]` | Show pinned items, tasks, active decisions index, and alerts. |
-| `get <KIND> [--status STATUS] [--tag TAG] [--ready] [--all]` | List matching node IDs. |
+| `get <KIND> [--status STATUS] [--tag TAG] [--ready] [--unscoped] [--all]` | List matching node IDs. |
 | `show <ID-OR-PATH>... [--budget N] [--json]` | Show full node data, edges, and attempts. |
 | `context <ID-OR-PATH> [--depth N] [--budget N] [--json]` | Show scoped and edge-linked rules, warnings, tasks, and context. |
 | `search <QUERY> [--kind KIND] [--tag TAG] [--all] [--strict]` | Ranked BM25 search with relaxed partial matching unless `--strict`. |
 | `status [--json]` | Show graph counts, drift summary, and active tags. |
 | `check [--git] [--require-mapped] [--warn] [--json]` | Validate invariants, stale hashes, and cycles. Use `--require-mapped` to enforce file nodes for git changes. |
-| `hook [pre-tool\|session-start\|pre-invocation] [--agent AGENT] [--budget N]` | Deterministic JIT context injection and hard write guard handler. |
+| `hook [pre-tool\|prompt\|session-start\|pre-invocation] [--agent AGENT] [--budget N]` | Deterministic topic recall on prompts, JIT file context injection, and hard write guard handler. |
 | `digest [--since REF] [--json]` | Post-session consolidation report over git changes. |
 | `migrate [--dry-run] [--rollback [BACKUP]] [--keep-files] [--prune-archived-files] [--graph-only] [--agents LIST] [--user] [--json]` | Lossless reversible migration from v1 graphs to scoped JIT memory. |
 

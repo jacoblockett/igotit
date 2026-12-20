@@ -173,3 +173,72 @@ func TestHookSessionStartCompactsPinnedRules(t *testing.T) {
 	has(t, out, "d:pol-a", "d:pol-i", "(use igotit show d:pol-a)", "t:next-task")
 	lacks(t, out, "[truncated]")
 }
+
+func TestPromptRecallAcrossAgentsDedupAndNoiseGate(t *testing.T) {
+	root := fresh(t)
+	run(t, root, "", 0, "create", "decision", "Embeddable In-App Widget and iframe embeds", "--id", "widget", "--body", "Use a chromeless iframe mode with signed SDK handoff.")
+	run(t, root, "", 0, "create", "decision", "Ban toast notifications across admin", "--id", "no-toast", "--body", "Use inline state updates with undo instead of toast popups.")
+	run(t, root, "", 0, "create", "decision", "Seat permissions and team member roles", "--id", "seats", "--body", "Account Admin owns billing; Team Member uses preset permissions.")
+	run(t, root, "", 0, "create", "knowledge", "Workspace admin portal overview", "--id", "generic-note", "--body", "General background note mentioning admin portal pages.")
+
+	// 1. Casual / noise prompts return {} cleanly.
+	for _, noise := range []string{
+		"yes please go ahead",
+		"run the unit tests and commit",
+		"fix that typo please",
+	} {
+		payload, _ := json.Marshal(map[string]any{"session_id": "p1", "prompt": noise})
+		out, _ := runHookCmd(t, root, string(payload), 0, "prompt", "--agent", "claude-code")
+		if strings.TrimSpace(out) != "{}" {
+			t.Fatalf("expected {} for noise prompt %q, got %s", noise, out)
+		}
+	}
+
+	// 2. Claude Code UserPromptSubmit recalls unscoped widget decision and deduplicates on repeat.
+	widgetPayload := `{"session_id":"p1","hook_event_name":"UserPromptSubmit","prompt":"Let's change the embeddable widget iframe auth"}`
+	out, _ := runHookCmd(t, root, widgetPayload, 0, "prompt", "--agent", "claude-code")
+	has(t, out, `"hookEventName":"UserPromptSubmit"`, `"additionalContext"`, "d:widget")
+	lacks(t, out, "d:no-toast", "d:seats")
+
+	// Exact same prompt or another mention in the same session deduplicates to {}.
+	out, _ = runHookCmd(t, root, widgetPayload, 0, "prompt", "--agent", "claude-code")
+	if strings.TrimSpace(out) != "{}" {
+		t.Fatalf("expected dedup {}, got %s", out)
+	}
+	out, _ = runHookCmd(t, root, `{"session_id":"p1","prompt":"Let's also check widget sizing"}`, 0, "prompt", "--agent", "claude-code")
+	if strings.TrimSpace(out) != "{}" {
+		t.Fatalf("expected node-level dedup {}, got %s", out)
+	}
+
+	// Mutating ledger invalidates dedup and re-injects updated rationale.
+	run(t, root, "", 0, "set", "d:widget", "body", "Updated signed token rotation rule.")
+	out, _ = runHookCmd(t, root, `{"session_id":"p1","prompt":"Revisit embeddable widget iframe"}`, 0, "prompt", "--agent", "claude-code")
+	has(t, out, "Updated signed token rotation rule.")
+
+	// 3. Gemini CLI BeforeAgent with nested prompt.content object.
+	out, _ = runHookCmd(t, root, `{"session":{"sessionId":"g1"},"hookEventName":"BeforeAgent","prompt":{"content":"Can we add a toast notification on save?"}}`, 0, "prompt", "--agent", "gemini-cli")
+	has(t, out, `"hookEventName":"BeforeAgent"`, `"additionalContext"`, "d:no-toast")
+
+	// 4. Cursor beforeSubmitPrompt/UserPromptSubmit format includes continue:true + additional_context.
+	out, _ = runHookCmd(t, root, `{"conversation_id":"c1","prompt":"How should seat permissions work?"}`, 0, "prompt", "--agent", "cursor")
+	has(t, out, `"continue":true`, `"additional_context"`, "d:seats")
+
+	// 5. Codex UserPromptSubmit format.
+	out, _ = runHookCmd(t, root, `{"session_id":"x1","prompt":"How should toast notifications work?"}`, 0, "prompt", "--agent", "codex")
+	has(t, out, `"hookEventName":"UserPromptSubmit"`, `"additionalContext"`, "d:no-toast")
+
+	// 6. Antigravity PreInvocation runs prompt recall on invocationNum == 0 only.
+	out, _ = runHookCmd(t, root, `{"conversationId":"a1","hookEventName":"PreInvocation","invocationNum":0,"lastUserInput":"How do seat permissions and team member roles work?"}`, 0, "pre-invocation", "--agent", "antigravity")
+	has(t, out, `"injectSteps"`, "d:seats")
+	out, _ = runHookCmd(t, root, `{"conversationId":"a2","hookEventName":"PreInvocation","invocationNum":1,"lastUserInput":"How do seat permissions and team member roles work?"}`, 0, "pre-invocation", "--agent", "antigravity")
+	if strings.TrimSpace(out) != "{}" {
+		t.Fatalf("expected {} when invocationNum > 0, got %s", out)
+	}
+
+	// 7. Oversized recalled decisions compact cleanly instead of collapsing into "[omitted: N recalled]".
+	hugeBody := strings.Repeat("Detailed billing invariant and iframe security rationale. ", 80)
+	run(t, root, "", 0, "create", "decision", "Huge iframe specification", "--id", "huge-spec", "--body", hugeBody)
+	out, _ = runHookCmd(t, root, `{"session_id":"big1","prompt":"Let us review the huge iframe specification"}`, 0, "prompt", "--agent", "claude-code")
+	has(t, out, "d:huge-spec", "(use igotit show d:huge-spec)")
+	lacks(t, out, "[omitted:")
+}
