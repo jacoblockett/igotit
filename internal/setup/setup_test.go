@@ -266,3 +266,96 @@ func TestHelpAndSymlinkRejection(t *testing.T) {
 		t.Fatal("symlink accepted")
 	}
 }
+
+func TestHookInstallPreserveRemoveAndMalformedJSON(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	project := filepath.Join(root, "project")
+	_ = os.MkdirAll(home, 0755)
+	_ = os.MkdirAll(project, 0755)
+
+	// Seed existing user settings/hooks across Claude Code, Gemini CLI, and Antigravity.
+	claudeSettings := filepath.Join(project, ".claude", "settings.json")
+	put(t, claudeSettings, `{"permissions":{"allow":["Bash"]},"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"my-custom-guard.sh"}]}]}}`)
+	geminiSettings := filepath.Join(project, ".gemini", "settings.json")
+	put(t, geminiSettings, `{"theme":"dark","hooks":{"BeforeTool":[{"matcher":"shell","hooks":[{"type":"command","command":"gem-guard.sh"}]}]}}`)
+	agyHooks := filepath.Join(project, ".agents", "hooks.json")
+	put(t, agyHooks, `{"user-lint":{"PostToolUse":[{"matcher":"run_command","hooks":[{"type":"command","command":"lint.sh"}]}]}}`)
+
+	var out, stderr bytes.Buffer
+	if code := runAgentCmd(project, home, true, []string{"--agents", "claude-code,gemini-cli,cursor,codex,antigravity"}, &out, &stderr); code != 0 {
+		t.Fatalf("add-agents hooks failed (%d): %s", code, stderr.String())
+	}
+
+	// Verify all 5 hook configs exist and preserve existing entries.
+	gotClaude := get(t, claudeSettings)
+	if !strings.Contains(gotClaude, "my-custom-guard.sh") || !strings.Contains(gotClaude, "igotit hook pre-tool --agent claude-code") || !strings.Contains(gotClaude, `"allow"`) {
+		t.Fatalf("unexpected claude settings:\n%s", gotClaude)
+	}
+	gotGemini := get(t, geminiSettings)
+	if !strings.Contains(gotGemini, "gem-guard.sh") || !strings.Contains(gotGemini, "igotit hook pre-tool --agent gemini-cli") || !strings.Contains(gotGemini, `"BeforeTool"`) || !strings.Contains(gotGemini, `"dark"`) {
+		t.Fatalf("unexpected gemini settings:\n%s", gotGemini)
+	}
+	gotAgy := get(t, agyHooks)
+	if !strings.Contains(gotAgy, "user-lint") || !strings.Contains(gotAgy, `"igotit"`) || !strings.Contains(gotAgy, "igotit hook pre-invocation --agent antigravity") {
+		t.Fatalf("unexpected antigravity hooks:\n%s", gotAgy)
+	}
+	if !exists(filepath.Join(project, ".cursor", "hooks.json")) || !exists(filepath.Join(project, ".codex", "hooks.json")) {
+		t.Fatal("missing cursor or codex hooks.json")
+	}
+
+	// Idempotent re-run produces zero duplicate entries.
+	if code := runAgentCmd(project, home, true, []string{"--agents", "claude-code,gemini-cli,cursor,codex,antigravity"}, &out, &stderr); code != 0 {
+		t.Fatalf("second add-agents failed (%d): %s", code, stderr.String())
+	}
+	if strings.Count(get(t, claudeSettings), "igotit hook pre-tool --agent claude-code") != 1 {
+		t.Fatal("duplicate claude hook added")
+	}
+
+	// Remove hooks cleanly: shared files preserve user content; dedicated files deleted.
+	if code := runAgentCmd(project, home, false, []string{"--agents", "claude-code,gemini-cli,cursor,codex,antigravity"}, &out, &stderr); code != 0 {
+		t.Fatalf("remove-agents failed (%d): %s", code, stderr.String())
+	}
+	gotClaude = get(t, claudeSettings)
+	if !strings.Contains(gotClaude, "my-custom-guard.sh") || strings.Contains(gotClaude, "igotit hook") {
+		t.Fatalf("claude settings after remove:\n%s", gotClaude)
+	}
+	gotGemini = get(t, geminiSettings)
+	if !strings.Contains(gotGemini, "gem-guard.sh") || strings.Contains(gotGemini, "igotit hook") {
+		t.Fatalf("gemini settings after remove:\n%s", gotGemini)
+	}
+	gotAgy = get(t, agyHooks)
+	if !strings.Contains(gotAgy, "user-lint") || strings.Contains(gotAgy, `"igotit"`) {
+		t.Fatalf("antigravity hooks after remove:\n%s", gotAgy)
+	}
+	if exists(filepath.Join(project, ".cursor", "hooks.json")) || exists(filepath.Join(project, ".codex", "hooks.json")) {
+		t.Fatal("dedicated empty cursor/codex hooks.json should be removed")
+	}
+
+	// Malformed JSON fails safely without clobbering.
+	badProject := filepath.Join(root, "bad-json")
+	_ = os.MkdirAll(badProject, 0755)
+	badClaude := filepath.Join(badProject, ".claude", "settings.json")
+	put(t, badClaude, `{invalid json`)
+	stderr.Reset()
+	if code := runAgentCmd(badProject, home, true, []string{"--agents", "claude-code"}, &out, &stderr); code == 0 {
+		t.Fatal("expected error on malformed JSON")
+	}
+	if get(t, badClaude) != `{invalid json` {
+		t.Fatal("malformed JSON file was overwritten")
+	}
+
+	// --no-hooks skips hook creation during init.
+	noHooksProj := filepath.Join(root, "no-hooks")
+	_ = os.MkdirAll(noHooksProj, 0755)
+	fakeStore := func(p string) int {
+		put(t, filepath.Join(p, ".igotit", "ledger.jsonl"), "")
+		return 0
+	}
+	if code := runInitInternal(noHooksProj, home, []string{"--agents", "claude-code", "--no-hooks"}, fakeStore, nil, &out, &stderr); code != 0 {
+		t.Fatalf("init --no-hooks failed (%d): %s", code, stderr.String())
+	}
+	if exists(filepath.Join(noHooksProj, ".claude", "settings.json")) {
+		t.Fatal("--no-hooks created settings.json")
+	}
+}

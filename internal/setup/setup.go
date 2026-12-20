@@ -505,17 +505,18 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 	inputFail := func(err error) int { fmt.Fprintf(stderr, "igotit: %v\n", err); return 2 }
 
 	name := "add-agents"
-	usage := "igotit add-agents [--agents LIST] [--user]"
+	usage := "igotit add-agents [--agents LIST] [--user] [--no-hooks]"
 	if !add {
 		name = "remove-agents"
-		usage = "igotit remove-agents [--agents LIST] [--user]"
+		usage = "igotit remove-agents [--agents LIST] [--user] [--no-hooks]"
 	}
 	fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var agentList string
-	var userScope bool
+	var userScope, noHooks bool
 	fs.StringVar(&agentList, "agents", "", "comma-separated agents or 'all' (defaults to detected)")
 	fs.BoolVar(&userScope, "user", false, "target user scope instead of current project")
+	fs.BoolVar(&noHooks, "no-hooks", false, "skip installing or removing agent hook configurations")
 	fs.Usage = func() {
 		fmt.Fprintf(out, "Usage: %s\n\nFlags:\n%s", usage, fs.FlagUsages())
 	}
@@ -550,9 +551,19 @@ func runAgentCmd(cwd, home string, add bool, args []string, out, stderr io.Write
 		if err := addAgentBlocks(c, agents, scope, out); err != nil {
 			return fail(err)
 		}
+		if !noHooks {
+			if err := addAgentHooks(c, agents, scope, out); err != nil {
+				return fail(err)
+			}
+		}
 	} else {
 		if err := removeAgentBlocks(c, agents, scope, out); err != nil {
 			return fail(err)
+		}
+		if !noHooks {
+			if err := removeAgentHooks(c, agents, scope, out); err != nil {
+				return fail(err)
+			}
 		}
 	}
 	fmt.Fprintln(out, "Done.")
@@ -565,7 +576,7 @@ type plannedWrite struct {
 	isDiff bool
 }
 
-func planInitFiles(c Config, agents []string, scope string, noSkill, noAgents bool) ([]plannedWrite, []string, []string, error) {
+func planInitFiles(c Config, agents []string, scope string, noSkill, noAgents, noHooks bool) ([]plannedWrite, []string, []string, error) {
 	files, err := EmbeddedSkillFiles()
 	if err != nil {
 		return nil, nil, nil, err
@@ -645,6 +656,37 @@ func planInitFiles(c Config, agents []string, scope string, noSkill, noAgents bo
 			}
 		}
 	}
+
+	if !noHooks {
+		touched := map[string]bool{}
+		for _, agent := range orderedAgents(agents) {
+			target, manual := c.hookTarget(agent, scope)
+			if manual != "" {
+				manuals = append(manuals, fmt.Sprintf("MANUAL (%s): %s\n", agent, manual))
+				continue
+			}
+			if touched[target] {
+				continue
+			}
+			touched[target] = true
+			before, err := os.ReadFile(target)
+			existed := err == nil
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, nil, nil, err
+			}
+			after, err := mergeHookConfig(agent, before)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("%s: %w", target, err)
+			}
+			if existed && bytes.Equal(before, after) {
+				continue
+			}
+			writes = append(writes, plannedWrite{path: target, data: after, isDiff: existed})
+			if existed {
+				diffs = append(diffs, target)
+			}
+		}
+	}
 	return writes, diffs, manuals, nil
 }
 
@@ -691,15 +733,16 @@ func runInitInternal(cwd, home string, args []string, initStore func(string) int
 
 	fs := pflag.NewFlagSet("init", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var noSkill, noAgents, userScope, update bool
+	var noSkill, noAgents, noHooks, userScope, update bool
 	var agentList string
 	fs.BoolVar(&noSkill, "no-skill-file", false, "skip installing the igotit skill file")
 	fs.BoolVar(&noAgents, "no-agents-file", false, "skip injecting the igotit agent instructions block")
-	fs.BoolVar(&userScope, "user", false, "install skill file and agent instructions at user scope")
-	fs.BoolVar(&update, "update", false, "update existing skill or agent instruction files without prompting")
+	fs.BoolVar(&noHooks, "no-hooks", false, "skip installing agent hook configurations")
+	fs.BoolVar(&userScope, "user", false, "install skill file, agent instructions, and hooks at user scope")
+	fs.BoolVar(&update, "update", false, "update existing skill, instruction, or hook files without prompting")
 	fs.StringVar(&agentList, "agents", "", "comma-separated agents or 'all' (defaults to detected)")
 	fs.Usage = func() {
-		fmt.Fprintf(out, "Usage: igotit init [--no-skill-file] [--no-agents-file] [--user] [--update] [--agents LIST]\n\nFlags:\n%s", fs.FlagUsages())
+		fmt.Fprintf(out, "Usage: igotit init [--no-skill-file] [--no-agents-file] [--no-hooks] [--user] [--update] [--agents LIST]\n\nFlags:\n%s", fs.FlagUsages())
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -729,7 +772,7 @@ func runInitInternal(cwd, home string, args []string, initStore func(string) int
 	}
 
 	storeExists := exists(filepath.Join(c.Project, ".igotit", "ledger.jsonl"))
-	writes, diffs, manuals, err := planInitFiles(c, agents, scope, noSkill, noAgents)
+	writes, diffs, manuals, err := planInitFiles(c, agents, scope, noSkill, noAgents, noHooks)
 	if err != nil {
 		return fail(err)
 	}
@@ -763,4 +806,49 @@ func runInitInternal(cwd, home string, args []string, initStore func(string) int
 	}
 	fmt.Fprintln(out, "Done.")
 	return 0
+}
+
+// SyncForMigrate previews (when dryRun is true) or applies updated skill,
+// instruction, and hook files for the selected agents and scope.
+func SyncForMigrate(cwd, agentList string, userScope, dryRun bool, out, stderr io.Writer) ([]string, int) {
+	return syncForMigrateInternal(cwd, "", agentList, userScope, dryRun, out, stderr)
+}
+
+func syncForMigrateInternal(cwd, home, agentList string, userScope, dryRun bool, out, stderr io.Writer) ([]string, int) {
+	fail := func(err error) ([]string, int) { fmt.Fprintf(stderr, "igotit: %v\n", err); return nil, 1 }
+	c, err := Defaults(home, cwd)
+	if err != nil {
+		return fail(err)
+	}
+	scope := "project"
+	if userScope {
+		scope = "user"
+	} else if err := validProject(c); err != nil {
+		fmt.Fprintf(stderr, "igotit: %v\n", err)
+		return nil, 2
+	}
+	agents, err := parseAgents(agentList, c)
+	if err != nil {
+		fmt.Fprintf(stderr, "igotit: %v\n", err)
+		return nil, 2
+	}
+	writes, _, manuals, err := planInitFiles(c, agents, scope, false, false, false)
+	if err != nil {
+		return fail(err)
+	}
+	paths := make([]string, 0, len(writes))
+	for _, w := range writes {
+		paths = append(paths, w.path)
+	}
+	if !dryRun {
+		for _, w := range writes {
+			if err := writeAtomic(w.path, w.data, 0644); err != nil {
+				return fail(err)
+			}
+		}
+		for _, m := range manuals {
+			fmt.Fprint(out, m)
+		}
+	}
+	return paths, 0
 }
